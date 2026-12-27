@@ -1,0 +1,693 @@
+"""The window, used as a person would."""
+import json
+import time
+import unittest
+from datetime import date
+from unittest.mock import patch
+
+import common
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer
+from PySide6.QtGui import QImage, QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+import murli
+import options
+import page as layout
+import window
+
+app = QApplication.instance() or QApplication([])
+window.prepare(app)
+
+
+class Window(unittest.TestCase):
+    def setUp(self):
+        self.folder = common.folder(self)
+        self.state = self.folder / 'state' / 'saved.json'
+        self.state.parent.mkdir()
+        self.window = self.open()
+
+    def open(self):
+        made = window.MainWindow(options.Store(self.state))
+        made.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        made.show()
+        self.addCleanup(made.close)
+        return made
+
+    def load(self, language):
+        self.window.open_files([str(common.FILES[language])])
+        page = self.window.tabs.currentWidget()
+        page.options['folder'] = str(self.folder)
+        return page
+
+    def item(self, page, part):
+        return next(i for i in page.pages[page.day].items if i.part == part)
+
+    def at(self, page, item, across=.5):
+        sheet, scale = page.view._sheet(), page.view._scale()
+        return QPoint(int(sheet.left() + (item.rect.x() + item.rect.width() * across) * scale),
+                      int(sheet.top() + (item.top + item.step / 2) * scale))
+
+    def save(self, page, *kinds, **more):
+        page.write('Week', *kinds, **more)
+        end = time.monotonic() + 60
+        while page.saving and time.monotonic() < end:
+            QTest.qWait(20)
+        return page.status.property('kind')
+
+    def test_files_open_in_their_own_tab(self):
+        for language in common.FILES:
+            page = self.load(language)
+            self.assertEqual([page.language, len(page.pages), page.chips.count()], [language, 7, 7])
+
+    def test_click_a_heading(self):
+        page = self.load(murli.TELUGU)
+        QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, 'main')))
+        self.assertTrue(page.bar.isVisible())
+        page.bar_editor.level.setCurrentIndex(page.bar_editor.level.findData('h3'))
+        page.bar_editor.underline.click()
+        self.assertEqual([page.options['parts']['main']['level'], self.item(page, 'main').look.underline], ['h3', True])
+        self.assertTrue(page.bar.isVisible())
+        QTest.keyClick(page, Qt.Key.Key_Escape)
+        self.assertFalse(page.bar.isVisible())
+
+    def test_click_a_number_to_change_its_space(self):
+        page = self.load(murli.TELUGU)
+        QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, 'main')))
+        self.assertTrue(page.bar_gap.isHidden())
+        QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, 'point'), .2))
+        self.assertFalse(page.bar_gap.isHidden())
+        self.assertEqual(page.bar_gap.value(), page.options['gaps']['point'])
+        before = [i.x for i in page.pages[0].items if i.part == 'point' and i.beside][0]
+        page.bar_gap.setValue(page.bar_gap.value() + 20)
+        after = [i.x for i in page.pages[0].items if i.part == 'point' and i.beside][0]
+        self.assertAlmostEqual(after - before, 20, delta=1)
+
+    def test_choose_where_a_heading_breaks(self):
+        page = self.load(murli.TELUGU)
+
+        def click(number, across):
+            item = self.item(page, 'center')
+            line = item.layout.lineAt(number)
+            box = line.naturalTextRect()
+            sheet, scale = page.view._sheet(), page.view._scale()
+            x = item.x + (box.left() + box.width() * across) / layout.UNIT
+            QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(
+                int(sheet.left() + x * scale), int(sheet.top() + (item.top + item.step * (number + .5)) * scale)))
+        first = self.item(page, 'center').text
+        click(0, .01)
+        self.assertFalse(page.bar_break.isEnabled())            # the first word already begins a line
+        click(0, .6)
+        word = page.place[1]
+        self.assertTrue(page.bar_break.isEnabled() and page.bar_auto.isHidden())
+        page.bar_break.click()
+        item = self.item(page, 'center')
+        self.assertEqual(item.layout.lineAt(1).textStart(), word)
+        self.assertEqual(item.text.count(layout.BREAK), 1)
+        click(1, .01)
+        self.assertEqual(page.place[1], word)
+        self.assertIn('Join', page.bar_break.text())
+        page.store.save()
+        self.assertEqual(options.Store(self.state).breaks[murli.TELUGU], page.breaks)
+        page.bar_auto.click()
+        self.assertEqual([self.item(page, 'center').text, page.breaks], [first, {}])
+
+    def test_enter_and_backspace_in_normal_text(self):
+        for language, part in ((murli.TELUGU, 'body'), (murli.HINDI, 'point')):
+            page = self.load(language)
+            number = next(n for n, i in enumerate(page.pages[0].items) if i.part == part and i.block is not None)
+            usual = [i.text for i in page.pages[0].items]
+            QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, page.pages[0].items[number], .5))
+            place = page.view.caret[1]
+            QTest.keyClick(page.view, Qt.Key.Key_Return)
+            item = page.pages[0].items[number]
+            self.assertEqual([item.text[place - 1], item.layout.lineForTextPosition(place).textStart()], [layout.BREAK, place])
+            self.assertFalse(page.bar.isVisible())
+            QTest.keyClick(page.view, Qt.Key.Key_Right)
+            QTest.keyClick(page.view, Qt.Key.Key_Return)
+            self.assertEqual(page.pages[0].items[number].text.count(layout.BREAK), 2)
+            QTest.keyClick(page.view, Qt.Key.Key_Backspace)
+            QTest.keyClick(page.view, Qt.Key.Key_Left)
+            QTest.keyClick(page.view, Qt.Key.Key_Backspace)
+            self.assertEqual([[i.text for i in page.pages[0].items], page.breaks], [usual, {}])
+
+    def test_the_bar_is_as_wide_as_its_contents(self):
+        page = self.load(murli.TELUGU)
+        for part in ('center', 'point', 'title', 'main', 'footer', 'body', 'info', 'label', 'center'):
+            QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, part), .3))
+            size = page.bar.size()
+            QTest.qWait(5)
+            page.bar.layout().activate()
+            self.assertEqual((page.bar.isVisible(), size), (True, page.bar.sizeHint()), part)
+
+    def test_corrected_text_keeps_the_changed_words(self):
+        page = self.load(murli.TELUGU)
+        item = next(i for i in page.pages[0].items if i.part == 'body' and i.block == 7)
+        start, end = item.text.index(' ') + 1, item.text.index(' ', 30)
+        page.words = item.block, start, end
+        page._mark('bold', True)
+        cursor = page.editor.textCursor()
+        cursor.setPosition(page.editor.toPlainText().index('\n') + 1)
+        cursor.insertText('ముందు ఒక కొత్త పేరా\n')
+        cursor.setPosition(page.editor.toPlainText().index(item.text) + len(item.text))
+        cursor.insertText(' కూడా')
+        page.refresh()
+        now = next(i for i in page.pages[0].items if i.spans)
+        self.assertEqual((now.block, now.text[start:end], now.spans), (8, item.text[start:end], ((start, end, 'bold', True),)))
+
+    def test_pages_follow_the_dates(self):
+        page = self.window.pages[murli.TELUGU]
+        page.set_text('29-12-26\nరెండవ రోజు\n28-12-26\nమొదటి రోజు')
+        self.assertEqual(([one.day.short for one in page.pages], page.week.span()), (['28 Dec', '29 Dec'], '28 Dec - 29 Dec'))
+
+    def test_a_page_size_of_ones_own(self):
+        page = self.load(murli.TELUGU)
+        page.size.setCurrentIndex(page.size.findData(options.CUSTOM))
+        page.wide.setValue(17)
+        page.high.setValue(11)
+        self.assertEqual((page.wide.value(), page.high.value(), page.turn.currentData()), (17, 11, True))
+        self.assertEqual(page.options['image'], {'width': 1920, 'height': 1080})
+        page.turn.setCurrentIndex(page.turn.findData(False))
+        self.assertEqual((page.wide.value(), page.high.value(), page.options['image']['height']), (11, 17, 1920))
+
+    def test_names_and_folders_that_cannot_be_used(self):
+        page = self.load(murli.TELUGU)
+        for name, folder, good in (('Week', str(self.folder), True), ('Week', 'Murli', False), ('Week', '', False),
+                                   ('a/b', str(self.folder), False), ('a' * 200, str(self.folder), False)):
+            box = window.SaveBox(page, name, folder, 7, 'pdf', False)
+            box._finish()
+            self.assertEqual((box.result() == 1, bool(box.problem.text())), (good, not good), (name, folder))
+
+    def test_make_a_word_bold_and_normal_again(self):
+        page = self.load(murli.HINDI)
+        for wanted in (1, 0):
+            body = self.item(page, 'body')
+            QTest.mouseDClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, body, .3))
+            _, start, end = page.view.selection
+            self.assertNotIn(' ', body.text[start:end])
+            page.bar_styles['bold'].click()
+            self.assertEqual(len(self.item(page, 'body').spans), wanted)
+        self.assertEqual(page.marks, {})
+
+    def test_change_selected_words(self):
+        page = self.load(murli.TELUGU)
+        body = self.item(page, 'body')
+        QTest.mouseDClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, body, .3))
+        _, start, end = page.view.selection
+        for name in ('italic', 'underline'):
+            page.bar_styles[name].click()
+        for _ in range(3):
+            QTest.mouseClick(page.bar_spacing[1], Qt.MouseButton.LeftButton)
+        self.assertEqual(self.item(page, 'body').spans, ((start, end, 'italic', True), (start, end, 'underline', True), (start, end, 'letters', 97)))
+        self.assertEqual([page.bar.isVisible(), page.view.selection[1:], page.bar_letters.value()], [True, (start, end), 97])
+        page._hide_bar()
+        QTest.mouseDClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, 'body'), .3))
+        self.assertEqual([button.isChecked() for button in page.bar_styles.values()], [False, True, True])
+        for name in ('italic', 'underline'):
+            page.bar_styles[name].click()
+        page.bar_letters.setValue(100)
+        self.assertEqual(page.marks, {})
+
+    def test_bold_words_from_before(self):
+        self.state.write_text(json.dumps({'telugu': {'marks': {'2026-12-28|1': ['x', [[0, 1, True]]]}}}), 'utf-8')
+        self.assertEqual(options.Store(self.state).marks[murli.TELUGU], {'2026-12-28|1': ['x', [[0, 1, 'bold', True]]]})
+
+    def test_space_between_lines_and_topics(self):
+        page = self.load(murli.TELUGU)
+        before = {one.size for one in page.pages}
+        self.assertFalse(page.own_lines.isEnabled() or page.own_topics.isEnabled())
+        for name, field in (('lines', page.own_lines), ('topics', page.own_topics)):
+            next(c for c, path in page.bound if path == (f'auto_{name}',)).click()
+            self.assertTrue(field.isEnabled())
+        self.assertEqual({one.size for one in page.pages}, before)          # nothing gets smaller only by that
+        page.own_topics.setValue(30)
+        page.own_lines.setValue(130)
+        self.assertEqual({(round(one.lines), one.gap) for one in page.pages}, {(130, 30)})
+        self.assertFalse(page.closest.isEnabled())
+
+    def test_more_space_at_one_place(self):
+        page = self.load(murli.TELUGU)
+        for part, name in (('section', '|'), ('footer', '|footer')):
+            QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, part)))
+            self.assertTrue(page.bar_extra.isVisible())
+            for _ in range(4):
+                QTest.mouseClick(page.bar_above[3], Qt.MouseButton.LeftButton)
+            self.assertEqual([self.item(page, part).extra, page.bar.isVisible()], [8, True])
+            self.assertTrue(any(name in key for key in page.spaces))
+            page.bar_extra.setValue(0)
+            self.assertEqual(page.spaces, {})
+            page._hide_bar()
+
+    def test_everything_is_remembered(self):
+        page = self.load(murli.HINDI)
+        page.size.setCurrentIndex(page.size.findData('A4'))
+        self.window.close()
+        page = self.open().tabs.currentWidget()
+        self.assertEqual([page.language, page.options['page'], len(page.pages)], [murli.HINDI, 'A4', 7])
+
+    def test_save_pdf(self):
+        page = self.load(murli.TELUGU)
+        self.assertEqual(self.save(page, True, False), 'done')
+        self.assertEqual(self.save(page, True, False, existing='keep'), 'done')
+        self.assertEqual(self.save(page, True, False, True), 'done')
+        names = sorted(f.name for f in self.folder.glob('*.*'))
+        self.assertEqual(len(names), 9)
+        self.assertIn('Week (2).pdf', names)
+
+    def test_save_whatsapp(self):
+        page = self.load(murli.TELUGU)
+        self.assertEqual(self.save(page, True, False, whatsapp=True), 'done')
+        self.assertEqual(sorted(f.name for f in self.folder.glob('*.*')), ['Week WhatsApp.docx', 'Week.pdf'])
+        box = window.SaveBox(page, 'x', str(self.folder), 7, 'whatsapp', False)
+        self.assertEqual([box.pdf.isChecked(), box.word.isChecked(), box.whatsapp.isChecked()], [False, False, True])
+
+    def test_save_jpeg(self):
+        page = self.load(murli.TELUGU)
+        self.assertEqual(self.save(page, True, False, jpeg=(1080, 1920)), 'done')
+        pictures = sorted(self.folder.glob('*.jpg'))
+        self.assertEqual([len(pictures), len(list(self.folder.glob('*.pdf')))], [7, 1])
+        for file in pictures:
+            image = QImage(str(file))
+            self.assertEqual([image.width(), image.height()], [1080, 1920])
+            self.assertEqual(image.pixelColor(2, 2).name(), '#ffffff')
+        self.assertEqual(self.save(page, False, False, jpeg=(300, 500), existing='replace'), 'done')
+        self.assertEqual([len(list(self.folder.glob('*.jpg'))), QImage(str(pictures[0])).width()], [7, 300])
+
+    def test_choose_the_image_size(self):
+        page = self.load(murli.TELUGU)
+        sizes = []
+
+        def person(box):                        # what the person does in the save box
+            sizes.append((box.image.pixels(), box.image.shape.currentText(), box.one.isEnabled()))
+            box.image.across.setValue(1500)
+            sizes.append((box.image.pixels(), box.image.shape.currentText(), box.one.isEnabled()))
+            return window.QDialog.DialogCode.Accepted
+        with patch.object(window.SaveBox, 'exec', person), patch.object(page, 'write') as write:
+            page.save('jpeg')
+            page.save('pdf')
+        self.assertEqual(sizes[:3], [((1080, 1920), 'Phone, 1080 × 1920', False), ((1500, 1920), 'Custom', False),
+                                     ((1500, 1920), 'Custom', True)])           # it is remembered
+        self.assertEqual([call.kwargs['jpeg'] for call in write.call_args_list], [(1500, 1920), None])
+        self.assertEqual(page.options['image'], {'width': 1500, 'height': 1920})
+        page.turn.setCurrentIndex(1)            # a page on its side gets a picture on its side
+        self.assertEqual(page.options['image'], {'width': 1920, 'height': 1500})
+        size = window.ImageSize((1920, 1080), (1008, 612))
+        self.assertEqual([size.shape.currentIndex(), size.stretch.text()], [0, 'Stretched 8% wider'])
+        size.shape.setCurrentIndex(2)
+        size.shape.activated.emit(2)
+        self.assertEqual([size.pixels(), size.stretch.text()], [(1779, 1080), ''])
+
+    def wait(self, page):
+        end = time.monotonic() + 60
+        while page.saving and time.monotonic() < end:
+            QTest.qWait(20)
+        return page.status.property('kind')
+
+    def test_a_kind_with_its_own_folder_is_saved_without_asking(self):
+        page = self.load(murli.TELUGU)
+        pictures, texts = self.folder / 'JPEG', self.folder / 'WhatsApp'
+
+        def options_box(box):
+            box.folders['jpeg'].setText(str(pictures))
+            box.folders['whatsapp'].setText(str(texts))
+            box.size_.across.setValue(540)
+            box.size_.down.setValue(960)
+            return window.QDialog.DialogCode.Accepted
+        with patch.object(window.SaveOptions, 'exec', options_box):
+            page._save_options()
+        with patch.object(window.SaveBox, 'exec', return_value=window.QDialog.DialogCode.Rejected) as asked:
+            page.save_jpeg.click()
+            self.assertEqual(self.wait(page), 'done')
+            page.save_whatsapp.click()
+            self.assertEqual(self.wait(page), 'done')
+            self.assertFalse(asked.called)
+            page.save_pdf.click()               # this one has no folder of its own
+            self.assertTrue(asked.called)
+        self.assertEqual([len(list(pictures.iterdir())), QImage(str(next(pictures.iterdir()))).width()], [7, 540])
+        self.assertEqual([f.name.endswith(window.ENDS['whatsapp']) for f in texts.iterdir()], [True])
+        self.assertEqual(page.folder.text(), str(self.folder))
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            page._reset()
+        self.assertEqual(page.options['folders']['jpeg'], str(pictures))       # the look is reset, not the folders
+        page.keep.timeout.emit()
+        self.assertEqual(options.Store(self.state).options[murli.TELUGU]['folders'], page.options['folders'])
+
+    def folders(self, page, *kinds):
+        """Give these kinds a folder of their own, to be saved together."""
+        places = {kind: self.folder / f'{kind} files' for kind in kinds}
+        page.options['folders'].update({kind: str(place) for kind, place in places.items()})
+        page.options['several'].update(dict.fromkeys(kinds, True))
+        page._sync()
+        return places
+
+    def test_save_multiple_files(self):
+        page, asked, name = self.load(murli.TELUGU), [], '28 Dec - 03 Jan Telugu Murli Notice Board'
+        places = {kind: self.folder / kind for kind in ('pdf', 'jpeg', 'whatsapp')}
+
+        def person(box):                        # the first click asks which files go where
+            asked.append(box.windowTitle())
+            box._finish()
+            self.assertIn('Tick at least one', box.problem.text())
+            box.ticks['pdf'].setChecked(True)
+            box._finish()
+            self.assertIn('Choose the PDF folder', box.problem.text())
+            for kind, place in places.items():
+                with patch.object(window, 'ask_folder', return_value=str(place)):
+                    box._choose(box.folders[kind], box.ticks[kind], '')
+            self.assertEqual([box.ticks[kind].isChecked() for kind in options.KINDS], [True, False, True, True])
+            box._finish()
+            return box.result()
+        with patch.object(window.SaveOptions, 'exec', person), patch.object(window.SaveBox, 'exec') as box:
+            page.save_several.click()
+            self.assertEqual(self.wait(page), 'done')
+            self.assertEqual({kind: len(list(place.iterdir())) for kind, place in places.items()}, {'pdf': 1, 'jpeg': 7, 'whatsapp': 1})
+            self.assertEqual(page.status.text(), '✓ Saved PDF, JPEG and WhatsApp: 9 files in 3 folders.')
+            with patch.object(page, '_ask_existing', return_value='replace') as again:      # from now on one click is enough
+                page.save_several.click()
+                self.assertEqual(self.wait(page), 'done')
+            self.assertEqual([len(again.call_args.args[0]), len(asked), box.called], [9, 1, False])
+        self.assertEqual({kind: len(list(place.iterdir())) for kind, place in places.items()}, {'pdf': 1, 'jpeg': 7, 'whatsapp': 1})
+        self.assertEqual(page._saved_places(True), {places['pdf']: ['PDF'], places['jpeg']: ['JPEG'], places['whatsapp']: ['WhatsApp']})
+        self.assertEqual(list(page._saved_places(False).values()), [['PDF'], ['JPEG'], ['WhatsApp']])
+        self.assertIn(str(places['jpeg']), page.save_several.toolTip())
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            page._reset()
+        page.keep.timeout.emit()
+        self.assertEqual(options.Store(self.state).options[murli.TELUGU]['several'],
+                         {'pdf': True, 'word': False, 'jpeg': True, 'whatsapp': True})
+
+    def test_choose_what_is_saved_together(self):
+        page = self.load(murli.TELUGU)
+        page.options['folders']['pdf'] = str(self.folder)       # chosen in an older version
+        box = window.SaveOptions(page, 'Telugu', page.options, '', now=True)
+        self.assertEqual([kind for kind, tick in box.ticks.items() if tick.isChecked()], ['pdf'])
+        box.ticks['pdf'].setChecked(False)      # its folder stays, for its own button
+        self.assertEqual([box.values()['several']['pdf'], box.values()['folders']['pdf']], [False, str(self.folder)])
+        box.folders['word'].setText(str(self.folder))
+        self.assertTrue(box.ticks['word'].isChecked())
+        box.folders['word'].clear()
+        self.assertFalse(box.ticks['word'].isChecked())
+        box = window.SaveOptions(page, 'Telugu', page.options, '')
+        self.assertFalse(any(tick.isChecked() for tick in box.ticks.values()))
+        with patch.object(window.SaveOptions, 'exec', return_value=window.QDialog.DialogCode.Rejected):
+            page.save_several.click()
+        self.assertIsNone(page.saving)
+
+    def test_one_of_multiple_files_cannot_be_saved(self):
+        page = self.load(murli.TELUGU)
+        places = self.folders(page, 'pdf', 'jpeg', 'whatsapp')
+        places['jpeg'].write_text('a file where the folder should be')
+        page.save_several.click()
+        self.assertEqual(self.wait(page), 'partly')
+        self.assertTrue(page.status.text().startswith('✓ Saved ') and 'JPEG not saved. The folder cannot be reached' in page.status.text())
+        self.assertEqual([len(list(places[kind].iterdir())) for kind in ('pdf', 'whatsapp')], [1, 1])
+        places['jpeg'].unlink()
+        pdf = next(places['pdf'].iterdir())
+        with open(pdf, 'rb'), patch.object(page, '_ask_existing', return_value='replace'):
+            page.save_several.click()
+            self.assertEqual(self.wait(page), 'partly')
+        self.assertIn(f'✓ Saved JPEG and WhatsApp: 8 files in 2 folders. {pdf.name} not saved: open in another program', page.status.text())
+        self.assertEqual([len(list(place.iterdir())) for place in places.values()], [1, 7, 1])
+        for place in places.values():
+            for file in place.iterdir():
+                file.unlink()
+            place.rmdir()
+            place.write_text('no folder')
+        page.save_several.click()
+        self.assertEqual(self.wait(page), 'failed')
+
+    def test_the_others_are_saved_when_word_is_not(self):
+        page = self.load(murli.TELUGU)
+        places = self.folders(page, 'pdf', 'word')
+        with patch.object(window.wordfile, 'start', side_effect=OSError('no')):
+            page.save_several.click()
+            self.assertEqual(self.wait(page), 'partly')
+        self.assertIn('Word not saved. The Word file could not be made.', page.status.text())
+        self.assertEqual([len(list(place.iterdir())) for place in places.values()], [1, 0])
+        with patch.object(page, '_ask_existing', return_value='replace'):
+            page.save_several.click()
+            self.assertIn(self.wait(page), ('done', 'partly'))
+        self.assertEqual([len(list(place.iterdir())) for place in places.values()], [1, 1])
+
+    def test_open_the_folder_after_saving(self):
+        page = self.load(murli.TELUGU)
+
+        def tick(box):
+            box.open_after.setChecked(True)
+            return window.QDialog.DialogCode.Accepted
+        with patch.object(window.os, 'startfile') as opened:
+            self.assertEqual(self.save(page, True, False), 'done')
+            self.assertFalse(opened.called)
+            with patch.object(window.SaveOptions, 'exec', tick):
+                page._save_options()
+            self.assertEqual(self.save(page, True, False, existing='replace', folders={'pdf': str(self.folder / 'PDF')}), 'done')
+            opened.assert_called_once_with(self.folder / 'PDF')
+
+    def test_zoom(self):
+        page = self.load(murli.TELUGU)
+        view, usual = page.view, page.view.percent()
+        self.assertEqual([page.percent.text(), page.zoom_buttons['whole'].isChecked()], [f'{usual}%', True])
+        page.zoom.setValue(121)
+        self.assertEqual([view.percent(), page.percent.text(), page.zoom_buttons['whole'].isChecked()], [120, '120%', False])
+        self.assertAlmostEqual(view._sheet().width(), 612 * 96 / 72 * 1.2, delta=1)
+        item = self.item(page, 'center')
+        view.verticalScrollBar().setValue(int(item.top * view._scale()))
+        spot = view._screen(item.rect).center()     # with Ctrl and the wheel, the place under the mouse stays there
+        QApplication.sendEvent(view.viewport(), QWheelEvent(QPointF(spot), QPointF(view.viewport().mapToGlobal(spot)), QPoint(), QPoint(0, 120),
+                                                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
+                                                            Qt.ScrollPhase.NoScrollPhase, False))
+        self.assertEqual([page.zoom.value(), page.percent.text()], [130, '130%'])
+        self.assertLess((view._screen(item.rect).center() - spot).manhattanLength(), 5)
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=spot)
+        self.assertEqual(page.bar_editor.part, 'center')        # clicking still finds the right place
+        page.zoom_buttons['whole'].click()
+        self.assertEqual([view.percent(), page.zoom_buttons['whole'].isChecked()], [usual, True])
+        for _ in range(40):
+            view.zoom_step(True)
+        self.assertEqual(page.percent.text(), '300%')
+
+    def test_save_here_every_time(self):
+        page = self.load(murli.HINDI)
+        asked = []
+
+        def person(box):
+            asked.append(box)
+            box.folder.setText(str(self.folder / 'PDF'))
+            box.always.setChecked(True)
+            return window.QDialog.DialogCode.Accepted
+        with patch.object(window.SaveBox, 'exec', person):
+            for existing in ('', 'replace'):
+                with patch.object(page, '_ask_existing', return_value='replace') as again:
+                    page.save_pdf.click()
+                    self.assertEqual([self.wait(page), again.called], ['done', bool(existing)])
+            self.assertEqual(len(asked), 1)
+        self.assertEqual([page.options['folders']['pdf'], len(list((self.folder / 'PDF').iterdir()))], [str(self.folder / 'PDF'), 1])
+
+    def test_an_open_file_is_not_damaged(self):
+        page = self.load(murli.TELUGU)
+        self.save(page, True, False)
+        before = (self.folder / 'Week.pdf').read_bytes()
+        with open(self.folder / 'Week.pdf', 'rb'):
+            self.assertEqual(self.save(page, True, False, existing='replace'), 'failed')
+        self.assertEqual((self.folder / 'Week.pdf').read_bytes(), before)
+        self.assertEqual([f.name for f in self.folder.glob('*.*')], ['Week.pdf'])
+
+    def test_save_word(self):
+        page = self.load(murli.HINDI)
+        self.assertIn(self.save(page, False, True), ('done', 'partly'))
+        self.assertTrue((self.folder / 'Week.docx').exists())
+
+    def read(self, page, act):
+        """Wait as the running app does, so that the work in the background is not held up."""
+        act()
+        self.assertFalse(page.full.isEnabled())
+        loop, look = QEventLoop(), QTimer()
+        QTimer.singleShot(30000, loop.quit)
+        look.timeout.connect(lambda: page.tasks or loop.quit())
+        look.start(10)
+        loop.exec()
+        self.assertTrue(page.full.isEnabled())
+        return self.window.tabs.currentWidget()
+
+    def test_full_murli_files(self):
+        page = self.load(murli.TELUGU)
+        days = page.week.days
+        files = [str(common.full_murli(self.folder / f'{n}.docx', murli.TELUGU, days[n], False)) for n in (3, 0, 1)]
+        page.set_text('27-12-26\nold\n\n' + page.editor.toPlainText()[page.editor.toPlainText().index('03-01-27'):])
+        self.assertEqual([d.short for d in page.week.days], ['27 Dec', '03 Jan'])
+        with patch.object(window.QFileDialog, 'getOpenFileNames', return_value=(files, '')):
+            self.read(page, page.from_files.trigger)
+        self.assertEqual([d.short for d in page.week.days], ['28 Dec', '29 Dec', '31 Dec', '03 Jan'])
+        self.assertEqual([page.status.property('kind'), page.options['full_folder']], ['done', str(self.folder)])
+        page._show_day(0)
+        page.editor.undo()
+        self.assertIn('old', page.editor.toPlainText())
+
+    def test_full_murlis_from_a_folder(self):
+        page = self.load(murli.HINDI)
+        days = page.week.days
+        months = self.folder / 'Murlis'
+        (months / 'empty').mkdir(parents=True)
+        for day in (days[0], days[4], days[6]):
+            common.full_murli(months / f'{day.date:%d-%m-%y}.docx', murli.HINDI, day, True)
+        (months / '11-01-27.docx').write_bytes(b'')
+        page.set_text('')
+        seen = []
+
+        def person(box):
+            seen.append(box)
+            if len(seen) == 1:                  # there is nothing in the first folder
+                self.assertFalse(box.take.isEnabled())
+                return box.OTHER_FOLDER
+            box.weeks[date(2027, 1, 11)].click()
+            self.assertEqual(box.chosen(), [date(2027, 1, 11)])
+            box.weeks[date(2026, 12, 28)].click()
+            self.assertEqual([box.chosen(), box.take.text()], [[days[0].date, days[4].date, days[6].date], 'Take 3 days'])
+            box.days[days[6].date].click()
+            return window.QDialog.DialogCode.Accepted
+        with patch.object(window.DayChooser, 'exec', person), \
+                patch.object(window.QFileDialog, 'getExistingDirectory', side_effect=[str(months / 'empty'), str(months)]) as asked:
+            self.read(page, page.from_folder.trigger)
+            self.assertEqual([[d.short for d in page.week.days], page.status.property('kind')], [['28 Dec', '01 Jan'], 'done'])
+            self.assertEqual([page.options['full_folder'], asked.call_count], [str(months), 2])
+            self.read(page, page.from_folder.trigger)           # next time it begins with this folder
+            self.assertEqual([len(seen), asked.call_count], [3, 2])
+
+    def test_one_file_with_many_days(self):
+        page = self.load(murli.HINDI)
+        days = page.week.days
+        file = common.month(self.folder / 'January 2027 Murli.docx', murli.HINDI, days)
+        page.set_text('')
+        seen, answers = [], []
+
+        def person(box):
+            seen.append(box)
+            self.assertEqual([len(box.days), box.windowTitle()], [7, 'Full Murlis from a file' if len(seen) < 6 else 'Full Murlis from a folder'])
+            box.choose([day.date for day in days[2:4]])
+            return answers.pop(0)
+        yes, no = window.QDialog.DialogCode.Accepted, window.QDialog.DialogCode.Rejected
+        with patch.object(window.DayChooser, 'exec', person), \
+                patch.object(window.QFileDialog, 'getOpenFileNames', return_value=([str(file)], '')) as asked, \
+                patch.object(window.QFileDialog, 'getOpenFileName', return_value=(str(file), '')):
+            answers[:] = [no]
+            self.read(page, page.from_files.trigger)
+            self.assertEqual([page.editor.toPlainText(), page.status.property('kind') == 'working'], ['', False])
+            for act in (page.from_files.trigger, page._choose_text, lambda: self.window.open_files([str(file)])):
+                page.set_text('')
+                answers[:] = [yes]
+                self.read(page, act)
+                self.assertEqual([[d.short for d in page.week.days], page.status.property('kind')], [['30 Dec', '31 Dec'], 'done'])
+                self.assertLess(len(page.editor.toPlainText()), 6000)
+            before = asked.call_count
+            answers[:] = [window.DayChooser.OTHER_FOLDER]
+            with patch.object(window.QFileDialog, 'getOpenFileNames', return_value=([], '')) as again:
+                self.read(page, lambda: self.window.open_files([str(file)]))
+            self.assertEqual([again.call_count, asked.call_count], [1, before])
+            page.set_text('')
+            answers[:] = [yes]                                  # the same file, found in its folder
+            self.read(page, lambda: self.window.open_files([str(self.folder)]))
+            self.assertEqual([[d.short for d in page.week.days], len(seen), page.status.property('kind')], [['30 Dec', '31 Dec'], 6, 'done'])
+
+    def test_a_folder_that_is_gone(self):
+        page = self.load(murli.HINDI)
+        page.options['full_folder'] = str(self.folder / 'gone')
+        with patch.object(window.QFileDialog, 'getExistingDirectory', return_value='') as asked:
+            self.read(page, page.from_folder.trigger)
+        self.assertEqual([asked.call_count, page.status.property('kind'), len(page.pages)], [1, 'failed', 7])
+
+    def test_type_the_points_of_a_sunday(self):
+        page = self.load(murli.TELUGU)
+        file = common.full_murli(self.folder / 'sunday.docx', murli.TELUGU, page.week.days[6], False)
+        page.set_text('')
+        self.read(page, lambda: self.window.open_files([str(file)]))
+        self.assertEqual([page.status.property('kind'), [b.kind for b in page.week.days[0].blocks][:2]], ['partly', ['main', 'center']])
+        cursor = page.editor.textCursor()
+        cursor.setPosition(page.editor.document().findBlockByNumber(2).position())
+        page.editor.setTextCursor(cursor)
+        page.editor.insertPlainText('ఒకటి\nరెండు')
+        page.refresh()
+        self.assertEqual([i.text for i in page.pages[0].items if i.part == 'sunday'], ['❖', 'ఒకటి', '❖', 'రెండు'])
+        self.read(page, lambda: self.window.open_files([str(file)]))          # the typed points are not lost
+        self.assertIn('stays as it was', page.status.text())
+        self.assertIn('ఒకటి\nరెండు', page.editor.toPlainText())
+
+    def test_one_full_file_in_the_other_tab(self):
+        page = self.load(murli.HINDI)
+        file = common.full_murli(self.folder / 'one.docx', murli.HINDI, page.week.days[2], True)
+        page.set_text('')
+        self.window.tabs.setCurrentWidget(self.window.pages[murli.TELUGU])
+        telugu = self.window.tabs.currentWidget()
+        shown = self.read(telugu, lambda: self.window.open_files([str(file)]))
+        self.assertIs(shown, page)
+        self.assertEqual([[d.short for d in page.week.days], page.status.property('kind')], [['30 Dec'], 'done'])
+        self.assertLess(len(page.editor.toPlainText()), 3000)
+
+    def test_the_sign_before_points(self):
+        page = self.load(murli.TELUGU)
+
+        def signs(day, part):
+            return [i.text for i in page.pages[day].items if i.part == part and not i.beside]
+        self.assertEqual([signs(0, 'point'), signs(6, 'sunday')], [['1.', '2.'], ['❖'] * 5])
+        panel = {editor.part: editor.sign for editor in page.editors if editor.part in murli.SIGNED}
+        panel['sunday'].setCurrentIndex(panel['sunday'].findData('1.'))
+        self.assertEqual([signs(0, 'point'), signs(6, 'sunday')], [['1.', '2.'], ['1.', '2.', '3.', '4.', '5.']])
+        for typed, given, shown in (('✪', True, '✪'), ('', True, '✪'), ('x', False, '✪')):
+            with patch.object(window.QInputDialog, 'getText', return_value=(typed, given)):
+                panel['sunday'].setCurrentIndex(panel['sunday'].findData('other'))
+            self.assertEqual([signs(6, 'sunday'), panel['sunday'].currentData()], [[shown] * 5, shown])
+        page._show_day(6)
+        QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, 'sunday')))
+        self.assertEqual([page.bar_editor.sign.isHidden(), page.bar_editor.sign.currentData()], [False, '✪'])
+        QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, 'main')))
+        self.assertTrue(page.bar_editor.sign.isHidden())
+        page.store.save()
+        self.assertEqual(options.Store(self.state).options[murli.TELUGU]['parts']['sunday']['sign'], '✪')
+
+    def test_choose_sunday_point_in_parts_found(self):
+        page = self.load(murli.HINDI)
+        page.show_found.click()
+        row = next(n for n, item in enumerate(page.found_items) if item.text().startswith('1)'))
+        item = page.found_items[row]
+        kind = page.found.cellWidget(item.row(), 0)
+        kind.setCurrentIndex(kind.findData('sunday'))
+        self.assertTrue(item.text().startswith('❖ '))
+        self.assertIn('❖', [i.text for i in page.pages[0].items if i.part == 'sunday'])
+
+    def test_options_from_before_sunday_points(self):
+        page = self.load(murli.TELUGU)
+        page.store.save()
+        saved = json.loads(self.state.read_text('utf-8'))
+        own = saved[murli.TELUGU]['options']
+        del own['parts']['sunday'], own['gaps']['sunday'], own['parts']['point']['sign']
+        own['parts']['point'].update(bold=True, adjust=2)
+        own['gaps']['point'] = 21
+        self.state.write_text(json.dumps(saved), 'utf-8')
+        new = options.Store(self.state).options[murli.TELUGU]
+        self.assertEqual([new['parts']['sunday'][n] for n in ('bold', 'adjust', 'sign')] + [new['gaps']['sunday']], [True, 2, '❖', 21])
+        self.assertEqual(new['parts']['point']['sign'], '')
+
+    def test_the_app_opens_only_once(self):
+        name = f'test {self.folder.name}'          # Windows allows no \\ in it
+        self.assertTrue(window.is_first(name))
+        with patch.object(window, 'open_window', side_effect=[None, 0x7fffffff]) as looked:    # the first is still starting
+            self.assertFalse(window.is_first(name))
+        self.assertEqual(looked.call_count, 2)
+        with patch.object(window, 'open_window', return_value=None):
+            self.assertTrue(window.is_first(name, .3))          # never lock the person out
+
+    def test_wrong_language_and_reset(self):
+        page = self.window.pages[murli.TELUGU]
+        page.editor.setPlainText(common.text(murli.HINDI))
+        page.refresh()
+        self.assertFalse(page.banner_button.isHidden())
+        page.banner_button.click()
+        page = self.window.tabs.currentWidget()
+        self.assertEqual([page.language, len(page.pages)], [murli.HINDI, 7])
+        page.size.setCurrentIndex(page.size.findData('A4'))
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            page._reset()
+        self.assertEqual(page.options['page'], options.defaults(murli.HINDI)['page'])
+
+
+if __name__ == '__main__':
+    unittest.main()

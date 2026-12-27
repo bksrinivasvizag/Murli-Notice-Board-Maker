@@ -1,0 +1,15 @@
+# Made by App\build.ps1
+Installer/
+build/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Not ours to give away: fonts, and the Murli text used by the tests and the first designs
+fonts/
+mockups/
+App/tests/telugu.txt
+App/tests/hindi.txt
+
+Thumbs.db
+desktop.ini
