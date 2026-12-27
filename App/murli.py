@@ -66,10 +66,6 @@ class Day:
     def short(self):
         return f'{self.date.day:02} {MONTHS[self.date.month - 1]}'
 
-    @property
-    def full(self):
-        return f'{self.date:%d-%m-%Y}'
-
 
 @dataclass
 class Week:

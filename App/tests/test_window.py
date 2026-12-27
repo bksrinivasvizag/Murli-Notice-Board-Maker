@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import murli
+import names
 import options
 import page as layout
 import window
@@ -48,8 +49,10 @@ class Window(unittest.TestCase):
         return QPoint(int(sheet.left() + (item.rect.x() + item.rect.width() * across) * scale),
                       int(sheet.top() + (item.top + item.step / 2) * scale))
 
-    def save(self, page, *kinds, **more):
-        page.write('Week', *kinds, **more)
+    def save(self, page, pdf, word, each=False, existing='', whatsapp=False, jpeg=None, folder=None):
+        named = {'pdf': 'Week', 'word': 'Week', 'jpeg': names.FULL, 'whatsapp': 'Week WhatsApp'}
+        wanted = {'pdf': pdf, 'word': word, 'jpeg': jpeg, 'whatsapp': whatsapp}
+        page.write({kind: (folder or str(self.folder), named[kind], each or kind == 'jpeg') for kind in named if wanted[kind]}, jpeg, existing)
         return self.wait(page)
 
     def test_files_open_in_their_own_tab(self):
@@ -320,8 +323,8 @@ class Window(unittest.TestCase):
         pictures, texts = self.folder / 'JPEG', self.folder / 'WhatsApp'
 
         def options_box(box):
-            box.folders['jpeg'].setText(str(pictures))
-            box.folders['whatsapp'].setText(str(texts))
+            box.kinds['jpeg'].folder.setText(str(pictures))
+            box.kinds['whatsapp'].folder.setText(str(texts))
             box.size_.across.setValue(540)
             box.size_.down.setValue(960)
             return window.QDialog.DialogCode.Accepted
@@ -336,7 +339,7 @@ class Window(unittest.TestCase):
             page.save_pdf.click()               # this one has no folder of its own
             self.assertTrue(asked.called)
         self.assertEqual([len(list(pictures.iterdir())), QImage(str(next(pictures.iterdir()))).width()], [7, 540])
-        self.assertEqual([f.name.endswith(window.ENDS['whatsapp']) for f in texts.iterdir()], [True])
+        self.assertEqual([f.name.endswith(' WhatsApp.docx') for f in texts.iterdir()], [True])
         self.assertEqual(page.folder.text(), str(self.folder))
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
             page._reset()
@@ -360,13 +363,13 @@ class Window(unittest.TestCase):
             asked.append(box.windowTitle())
             box._finish()
             self.assertIn('Tick at least one', box.problem.text())
-            box.ticks['pdf'].setChecked(True)
+            box.kinds['pdf'].tick.setChecked(True)
             box._finish()
             self.assertIn('Choose the PDF folder', box.problem.text())
             for kind, place in places.items():
                 with patch.object(window, 'ask_folder', return_value=str(place)):
-                    box._choose(box.folders[kind], box.ticks[kind], '')
-            self.assertEqual([box.ticks[kind].isChecked() for kind in options.KINDS], [True, False, True, True])
+                    box.kinds[kind].choose(box, '')
+            self.assertEqual([box.kinds[kind].tick.isChecked() for kind in options.KINDS], [True, False, True, True])
             box._finish()
             return box.result()
         with patch.object(window.SaveOptions, 'exec', person), patch.object(window.SaveBox, 'exec') as box:
@@ -388,122 +391,163 @@ class Window(unittest.TestCase):
         self.assertEqual(options.Store(self.state).options[murli.TELUGU]['several'],
                          {'pdf': True, 'word': False, 'jpeg': True, 'whatsapp': True})
 
-    def test_a_file_name_of_ones_own(self):
+    def test_every_kind_has_its_own_name_and_files(self):
         page = self.load(murli.TELUGU)
-        places = self.folders(page, 'pdf', 'jpeg')
+        places = self.folders(page, 'pdf', 'word', 'jpeg', 'whatsapp')
         page.options['image'] = {'width': 270, 'height': 480}
-        typed = []
 
         def person(box):
-            (box.automatic if typed[0] is None else box.manual).click()
-            if typed[0] is not None:
-                box.name.setText(typed[0])
+            pdf, word, jpeg, whatsapp = box.kinds.values()
+            self.assertEqual([rows.name.text() for rows in box.kinds.values()],
+                             ['28 Dec - 03 Jan Telugu Murli Notice Board', '28 Dec - 03 Jan Telugu Murli Notice Board', '28-12-2026',
+                              '28 Dec - 03 Jan Telugu WhatsApp'])
+            word.each.click()                   # the name shows what it will be
+            self.assertEqual([word.name.text(), pdf.each.isChecked()], ['28 Dec Telugu Murli Notice Board', False])
+            self.assertIn('7 files, up to “03 Jan Telugu', word.about.text())
+            whatsapp.manual.click()
+            whatsapp.name.setText('Vizag 28-12-2026 - 03-01-2027.')
+            jpeg.manual.click()
+            jpeg.name.setText('Board 28-12-2026')
+            self.assertEqual([pdf.name.isEnabled(), whatsapp.name.isEnabled(), jpeg.name.isEnabled()], [False, True, True])
             box._finish()
             return box.result()
-
-        def names(kind):
-            found = sorted(file.name for file in places[kind].iterdir())
-            for file in places[kind].iterdir():
-                file.unlink()
-            return found
         with patch.object(window.SaveOptions, 'exec', person):
-            for name, pdf in ((None, '28 Dec - 03 Jan Telugu Murli Notice Board.pdf'), ('28 Dec - 03 Jan Vizag Murli.', '28 Dec - 03 Jan Vizag Murli.pdf'),
-                              ('Vizag (28 Dec - 03 Jan)', 'Vizag (28 Dec - 03 Jan).pdf'), ('ఈ వారం', 'ఈ వారం.pdf')):
-                typed[:] = [name]
-                page._save_options()
-                page.save_several.click()
-                self.assertEqual(self.wait(page), 'done')
-                self.assertEqual([names('pdf'), names('jpeg')], [[pdf], ['01-01-2027.jpg', '02-01-2027.jpg', '03-01-2027.jpg', '28-12-2026.jpg',
-                                                                         '29-12-2026.jpg', '30-12-2026.jpg', '31-12-2026.jpg']])
-            page.options['per_day'] = True          # a file for each day: the day stands where the week stood
-            for name, first in ((None, '01 Jan Telugu Murli Notice Board.pdf'), ('Vizag (28 Dec - 03 Jan)', 'Vizag (01 Jan).pdf'), ('ఈ వారం', '01 Jan ఈ వారం.pdf')):
-                typed[:] = [name]
-                page._save_options()
-                page.save_several.click()
-                self.assertEqual(self.wait(page), 'done')
-                self.assertEqual([(found := names('pdf'))[0], len(found), len(names('jpeg'))], [first, 7, 7])
-            for name in ('a/b', ' ', '.', 'a' * 200):
-                typed[:] = [name]
-                self.assertFalse(page._save_options(), name)
-            self.assertEqual([page.options['own_name'], page.options['name']], [True, 'ఈ వారం'])
-
-    def test_the_date_in_the_file_name_follows_the_text(self):
-        page, text = self.load(murli.TELUGU), common.text(murli.TELUGU)
-        days = [m.start() for m in re.finditer(r'(?m)^.*\d\d-\d\d-\d\d.*$', text)]
-        for own, week, day in ((False, '28 Dec - 03 Jan Telugu Murli Notice Board', '29 Dec Telugu Murli Notice Board'),
-                               (True, 'Vizag 28 Dec - 03 Jan', 'Vizag 29 Dec')):
-            page.options.update(own_name=own, name='Vizag {dates}')
-            for start, end, name in ((0, None, week), (days[1], days[2], day)):         # the week, and a file with one day
-                page.set_text(text[start:end])
-                page.refresh()
-                self.assertEqual(page._file_name(), name)
-        places = self.folders(page, 'pdf', 'jpeg')                  # one day
+            self.assertTrue(page._save_options())
         page.save_several.click()
-        self.assertEqual(self.wait(page), 'done')
-        self.assertEqual([file.name for place in places.values() for file in place.iterdir()], ['Vizag 29 Dec.pdf', '29-12-2026.jpg'])
-        page.set_text(text[days[1]:days[2]] + '\n' + text[days[1]:days[2]])                         # the same date twice
-        page.refresh()
-        self.assertEqual([name for name, _ in page._by_day(lambda day, again: day.full + again)], ['29-12-2026', '29-12-2026 (2)'])
+        self.assertIn(self.wait(page), ('done', 'partly'))
+        made = {kind: sorted(file.name for file in place.iterdir()) for kind, place in places.items()}
+        self.assertEqual({kind: len(found) for kind, found in made.items()}, {'pdf': 1, 'word': 7, 'jpeg': 7, 'whatsapp': 1})
+        self.assertEqual([found[0] for found in made.values()], ['28 Dec - 03 Jan Telugu Murli Notice Board.pdf', '01 Jan Telugu Murli Notice Board.docx',
+                                                                 'Board 01-01-2027.jpg', 'Vizag 28-12-2026 - 03-01-2027.docx'])
+        self.assertIn('16 files in 4 folders', page.status.text())
+        page.keep.timeout.emit()
+        kept = options.Store(self.state).options[murli.TELUGU]
+        self.assertEqual([kept['per_day']['pdf'], kept['per_day']['word'], kept['own_names']['whatsapp'], kept['names']['whatsapp'], kept['names']['jpeg']],
+                         [False, True, True, 'Vizag {full dates}', 'Board {full dates}'])
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            page._reset()
+        self.assertEqual(page._choice('whatsapp')[1], 'Vizag {full dates}')
 
     def test_automatic_and_manual(self):
         page = self.load(murli.TELUGU)
-        box = window.SaveOptions(page, 'Telugu', page.options, '', dates='04 Jan')      # one day
-        self.assertEqual([box.automatic.isChecked(), box.name.isEnabled(), box.name.text()], [True, False, '04 Jan Telugu Murli Notice Board'])
-        box.manual.click()
-        self.assertTrue(box.name.isEnabled())
-        self.assertIn('changes by itself', box.about_name.text())
-        box.name.setText('Vizag')
-        self.assertIn('stays the same', box.about_name.text())
-        box.each.click()                        # the other two round buttons are apart from these
-        self.assertEqual([box.manual.isChecked(), box.each.isChecked()], [True, True])
-        box.automatic.click()
-        self.assertEqual([box.name.text(), box.name.isEnabled()], ['04 Jan Telugu Murli Notice Board', False])
-        self.assertIn('changes by itself', box.about_name.text())
+        box = window.SaveOptions(page, 'Telugu', page.options, '', days=page._days()[:1])       # a text with one day
+        rows = box.kinds['pdf']
+        self.assertEqual([rows.automatic.isChecked(), rows.name.isEnabled(), rows.name.text(), rows.about.text()],
+                         [True, False, '28 Dec Telugu Murli Notice Board', '1 file'])
+        rows.manual.click()
+        self.assertTrue(rows.name.isEnabled())
+        rows.name.setText('Vizag')
+        self.assertIn('always stays the same', rows.about.text())
+        rows.automatic.click()
+        self.assertEqual([rows.name.text(), rows.name.isEnabled(), rows.about.text()], ['28 Dec Telugu Murli Notice Board', False, '1 file'])
+        self.assertEqual([box.values()['own_names']['pdf'], box.values()['names']['pdf']], [False, 'Vizag'])
         page.options.update(box.values())
-        self.assertEqual([page.options['own_name'], page.options['name'], page._file_name()],
-                         [False, 'Vizag', '28 Dec - 03 Jan Telugu Murli Notice Board'])
-        box = window.SaveOptions(page, 'Telugu', page.options, '')      # without any text; the typed name is there again
-        self.assertEqual(box.name.text(), '04 Jan - 10 Jan Telugu Murli Notice Board')
-        box.manual.click()
-        self.assertEqual([box.name.text(), box.values()['own_name'], box.values()['name']], ['Vizag', True, 'Vizag'])
-        page.options.update(own_name=True, name='Vizag {dates}')
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
-            page._reset()
-        self.assertEqual(page._file_name(), 'Vizag 28 Dec - 03 Jan')
+        box = window.SaveOptions(page, 'Telugu', page.options, '')          # without any text; the typed name is there again
+        rows = box.kinds['pdf']
+        self.assertEqual(rows.name.text(), '04 Jan - 10 Jan Telugu Murli Notice Board')
+        rows.manual.click()
+        self.assertEqual(rows.name.text(), 'Vizag')
+        rows.each.click()
+        self.assertIn('date in front: “04 Jan Vizag”', rows.about.text())
+        rows.name.setText('Vizag 04 Jan')
+        rows.one.click()                        # the date of the first day becomes the dates of the week
+        self.assertEqual(rows.name.text(), 'Vizag 04 Jan - 10 Jan')
 
-    def test_the_name_from_the_save_box_is_kept(self):
+    def test_names_that_do_not_go_together(self):
         page = self.load(murli.TELUGU)
-        always, name = False, '28 Dec - 03 Jan Board'
+        self.folders(page, 'word', 'whatsapp')
+        page.options['folders']['whatsapp'] = page.options['folders']['word'].upper()
+        box = window.SaveOptions(page, 'Telugu', page.options, '', days=page._days())
+        box._finish()
+        self.assertEqual([box.result(), box.problem.text()], [1, ''])
+        rows = box.kinds['whatsapp']
+        rows.manual.click()
+        for name, told in (('28 Dec - 03 Jan telugu murli notice board', 'the same name in the same folder'), ('a/b', 'WhatsApp: The file name'),
+                           (' ', 'WhatsApp: The file name'), ('a' * 200, 'too long')):
+            box.setResult(0)
+            rows.name.setText(name)
+            box._finish()
+            self.assertEqual(box.result(), 0)
+            self.assertIn(told, box.problem.text())
+        rows.tick.setChecked(False)
+        rows.name.setText('28 Dec - 03 Jan Telugu Murli Notice Board')      # not saved together, so nothing is wrong
+        box._finish()
+        self.assertEqual(box.result(), 1)
+
+    def test_word_and_whatsapp_with_one_name(self):
+        page = self.load(murli.TELUGU)
+        places = self.folders(page, 'word', 'whatsapp')
+        page.options['own_names'].update(word=True, whatsapp=True)
+        page.options['names'].update(word='Vizag', whatsapp='Vizag')
+        page.save_several.click()
+        self.assertIn(self.wait(page), ('done', 'partly'))
+        files = [place / 'Vizag.docx' for place in places.values()]
+        self.assertTrue(all(file.exists() for file in files))
+        self.assertNotEqual(files[0].read_bytes(), files[1].read_bytes())
+
+    def test_choices_from_version_1_11(self):
+        for own, name, each in ((True, 'Vizag {dates}', True), (False, 'Vizag', False), (False, '', True)):
+            store = options.Store(self.state)
+            old = store.options[murli.TELUGU]
+            for new in ('names', 'own_names'):
+                del old[new]
+            old.update(own_name=own, name=name, per_day=each)
+            store.save()
+            now = options.Store(self.state).options[murli.TELUGU]
+            self.assertEqual(now['per_day'], dict.fromkeys(options.KINDS, each))
+            self.assertEqual(now['names'], {'pdf': name, 'word': name, 'jpeg': '', 'whatsapp': name and f'{name} WhatsApp'})
+            self.assertEqual(now['own_names'], {'pdf': own, 'word': own, 'jpeg': False, 'whatsapp': own})
+
+    def test_what_is_typed_in_the_save_box(self):
+        page = self.load(murli.TELUGU)
+        always, name, also = False, '28 Dec - 03 Jan Board', ()
 
         def person(box):
             box.name.setText(name or box.name.text())
             box.always.setChecked(always)
+            for kind in also:
+                getattr(box, kind).setChecked(True)
             return window.QDialog.DialogCode.Accepted
         with patch.object(window.SaveBox, 'exec', person), patch.object(page, 'write') as write:
+            def made():
+                return {kind: name for kind, (_, name, _) in write.call_args.args[0].items()}
             page.save_pdf.click()
-            self.assertFalse(page.options['own_name'])
-            always = True
+            self.assertEqual([page.options['own_names']['pdf'], made()], [False, {'pdf': '{dates} Board'}])
+            also = 'whatsapp', 'jpeg'
+            page.save_word.click()              # WhatsApp files are Word files as well
+            self.assertEqual(made(), {'word': '{dates} Board', 'whatsapp': '{dates} Board WhatsApp', 'jpeg': '{full dates}'})
+            name = ''                           # not touched: each kind gets its own automatic name
+            page.save_word.click()
+            self.assertEqual(made(), {'word': '{dates} Telugu Murli Notice Board', 'whatsapp': '{dates} Telugu WhatsApp', 'jpeg': '{full dates}'})
+            also = 'word',
+            page.save_whatsapp.click()
+            self.assertEqual(made(), {'word': '{dates} Telugu Murli Notice Board', 'whatsapp': '{dates} Telugu WhatsApp'})
+            page.options['own_names'].update(word=True, whatsapp=True)
+            page.options['names'].update(word='Vizag', whatsapp='Vizag')
+            page.save_whatsapp.click()          # both go into one folder here, so they cannot have one name
+            self.assertEqual(made(), {'word': 'Vizag', 'whatsapp': 'Vizag WhatsApp'})
+            page.options['own_names'].update(word=False, whatsapp=False)
+            always, also, name = True, (), '28 Dec - 03 Jan Board'
             page.save_pdf.click()
             page.save_pdf.click()               # without a question now
-            self.assertEqual([call.args[0] for call in write.call_args_list], ['28 Dec - 03 Jan Board'] * 3)
-            page.options.update(own_name=False)
+            self.assertEqual([made(), page.options['own_names']], [{'pdf': '{dates} Board'}, {'pdf': True, 'word': False, 'jpeg': False, 'whatsapp': False}])
             name = ''                           # nothing typed: it stays automatic
-            page.save_word.click()
-        self.assertEqual([page.options['own_name'], write.call_args.args[0]], [False, '28 Dec - 03 Jan Telugu Murli Notice Board'])
+            page.save_whatsapp.click()
+            self.assertEqual([made(), page.options['own_names']['whatsapp']], [{'whatsapp': '{dates} Telugu WhatsApp'}, False])
 
     def test_choose_what_is_saved_together(self):
         page = self.load(murli.TELUGU)
         page.options['folders']['pdf'] = str(self.folder)       # chosen in an older version
         box = window.SaveOptions(page, 'Telugu', page.options, '', now=True)
-        self.assertEqual([kind for kind, tick in box.ticks.items() if tick.isChecked()], ['pdf'])
-        box.ticks['pdf'].setChecked(False)      # its folder stays, for its own button
+        self.assertEqual([kind for kind, rows in box.kinds.items() if rows.tick.isChecked()], ['pdf'])
+        box.kinds['pdf'].tick.setChecked(False)      # its folder stays, for its own button
         self.assertEqual([box.values()['several']['pdf'], box.values()['folders']['pdf']], [False, str(self.folder)])
-        box.folders['word'].setText(str(self.folder))
-        self.assertTrue(box.ticks['word'].isChecked())
-        box.folders['word'].clear()
-        self.assertFalse(box.ticks['word'].isChecked())
+        box.kinds['word'].folder.setText(str(self.folder))
+        self.assertTrue(box.kinds['word'].tick.isChecked())
+        box.kinds['word'].folder.clear()
+        self.assertFalse(box.kinds['word'].tick.isChecked())
         box = window.SaveOptions(page, 'Telugu', page.options, '')
-        self.assertFalse(any(tick.isChecked() for tick in box.ticks.values()))
+        self.assertFalse(any(rows.tick.isChecked() for rows in box.kinds.values()))
         with patch.object(window.SaveOptions, 'exec', return_value=window.QDialog.DialogCode.Rejected):
             page.save_several.click()
         self.assertIsNone(page.saving)
@@ -555,7 +599,7 @@ class Window(unittest.TestCase):
             self.assertFalse(opened.called)
             with patch.object(window.SaveOptions, 'exec', tick):
                 page._save_options()
-            self.assertEqual(self.save(page, True, False, existing='replace', folders={'pdf': str(self.folder / 'PDF')}), 'done')
+            self.assertEqual(self.save(page, True, False, existing='replace', folder=str(self.folder / 'PDF')), 'done')
             opened.assert_called_once_with(self.folder / 'PDF')
 
     def test_zoom(self):

@@ -12,7 +12,7 @@ CUSTOM = 'Custom'
 IMAGES = {'Phone, 1080 × 1920': (1080, 1920), 'Phone, extra sharp': (2160, 3840)}     # JPEG sizes in pixels, upright
 SMALLEST_IMAGE, LARGEST_IMAGE = 200, 8000
 KINDS = {'pdf': 'PDF', 'word': 'Word', 'jpeg': 'JPEG', 'whatsapp': 'WhatsApp'}
-SAVING = 'folder', 'folders', 'several', 'name', 'own_name', 'per_day', 'image', 'open_after', 'full_folder'  # where files are, not part of the look
+SAVING = 'folder', 'folders', 'several', 'names', 'own_names', 'per_day', 'image', 'open_after', 'full_folder'  # where files are, not part of the look
 PRINTED = 'Brahma Unicode', 'Priyaanka Unicode'      # the fonts of the printed Telugu boards, heading and text
 UNITS = {'inches': 72, 'cm': 72 / 2.54, 'mm': 72 / 25.4}
 LEVELS = {'h1': 'Heading 1', 'h2': 'Heading 2', 'h3': 'Heading 3', 'text': 'Text'}
@@ -59,8 +59,9 @@ def defaults(language, have=()):
         'footer': ('పూర్తి మురళి కొరకు వెబ్‌సైట్: ' if telugu else 'पूरी मुरली के लिए वेबसाइट: ') + 'www.madhubanmurli.org',
         'folder': '', 'folders': dict.fromkeys(KINDS, ''),          # a kind with its own folder is saved without asking
         'several': dict.fromkeys(KINDS, False),                     # the kinds that are saved together with one click
-        'own_name': False, 'name': '',                              # the typed file name, with {dates} in place of the dates
-        'open_after': False, 'full_folder': '', 'per_day': False, 'image': {'width': 1080, 'height': 1920},
+        'own_names': dict.fromkeys(KINDS, False), 'names': dict.fromkeys(KINDS, ''),        # typed file names, see names.py
+        'per_day': dict.fromkeys(KINDS, False),                     # a file for each day; pictures always are
+        'open_after': False, 'full_folder': '', 'image': {'width': 1080, 'height': 1920},
     }
 
 
@@ -76,6 +77,18 @@ def _merge(base, saved):
         elif isinstance(new, (int, float)) and not isinstance(new, bool):
             base[key] = new
     return base
+
+
+def _one_for_all(old):
+    """Until 1.11 all kinds of file shared one name and one choice of files."""
+    if not isinstance(old, dict):
+        return
+    if isinstance(old.get('per_day'), bool):
+        old['per_day'] = dict.fromkeys(KINDS, old['per_day'])
+    name = old.get('name')
+    if 'names' not in old and isinstance(name, str) and name:
+        old['names'] = {'pdf': name, 'word': name, 'whatsapp': f'{name} WhatsApp'}
+        old['own_names'] = dict.fromkeys(old['names'], old.get('own_name') is True)
 
 
 class Store:
@@ -96,7 +109,9 @@ class Store:
         self.options, self.text, self.marks, self.kinds, self.breaks, self.spaces = {}, {}, {}, {}, {}, {}
         for language in (HINDI, TELUGU):
             own = saved.get(language) if isinstance(saved.get(language), dict) else {}
-            old = own.get('options')                # made before Sunday points had choices of their own
+            old = own.get('options')
+            _one_for_all(old)
+            # made before Sunday points had choices of their own
             for group in ('parts', 'gaps'):
                 if isinstance(old, dict) and isinstance(old.get(group), dict) and 'point' in old[group]:
                     old[group].setdefault('sunday', old[group]['point'])

@@ -72,31 +72,42 @@ One or two letters alone on a last line are pulled up into the line above by its
 
 **The first time:**
 
-1. Click **Save multiple files**. A window opens.
-2. Tick what you want: PDF, Word, JPEG, WhatsApp.
-3. Choose a folder for each one with **Change…**.
-4. Beside **File name** choose *Automatic* or *Manual*.
-5. Click **Save**.
+1. Click **Save multiple files**. A window opens, with a part for each kind of file: PDF, Word, JPEG and WhatsApp.
+2. Tick the kinds you want, and choose a folder for each one with **Change…**.
+3. Choose the **Name** and the **Files** of each kind, see below.
+4. Click **Save**.
 
 **From then on** one click saves them all, each into its own folder, without asking.
 
-- To change the ticks, the folders or the file name, click **File save options…** at the top right.
-- **File name:** all Save buttons use it. **Automatic** takes the date from the text: a file for one day gets that day, for example `04 Jan Telugu Murli Notice Board`, and a week gets `04 Jan - 10 Jan Telugu Murli Notice Board`. **Manual** takes the name you type. When you leave the dates in it, they change by themselves with the text; without them the name always stays the same.
-- **JPEG files** are always named with the date of the day, like `28-12-2026`. Hindi and Telugu pictures of one day then have the same name, so choose a different folder for each language.
-- Hindi and Telugu each have their own ticks, folders and file name.
+- To change anything of this, click **File save options…** at the top right.
+- Hindi and Telugu each have their own choices.
 - If a file with the same name is already there, the app asks: *Replace* it, or *Keep both*.
 - If one folder cannot be reached, or one file is open in another program, the others are still saved. The line at the bottom tells which one was not.
 
+## File names, and one file or many
+
+Each kind of file has its own choices, in **File save options…**.
+
+**Name**
+
+- **Automatic** takes the date from the text. The box beside it shows the name you will get, for example `04 Jan - 10 Jan Telugu Murli Notice Board` for a week or `04 Jan Telugu Murli Notice Board` for one day. WhatsApp files get a short name, like `04 Jan - 10 Jan Telugu WhatsApp`. Pictures get only the date, like `04-01-2027`.
+- **Manual** takes the name you type. When you leave the date in it, as `04 Jan` or as `04-01-2027`, it changes by itself with the text. Without a date the name always stays the same.
+
+**Files**
+
+- **One file, all days** or **One file for each day**. Pictures are always one for each day.
+- With a file for each day, each one gets its own date. If there is no date in your name, it is put in front.
+
+Hindi and Telugu pictures of one day have the same automatic name. Choose a different folder for each language, or type a name of your own.
+
 ## The other Save buttons
 
-**Save PDF**, **Save Word**, **Save JPEG** and **Save WhatsApp** each save one kind. When a folder is chosen for it in **File save options…**, it is saved there straight away. Without a folder, the app asks each time.
+**Save PDF**, **Save Word**, **Save JPEG** and **Save WhatsApp** each save one kind. When a folder is chosen for it in **File save options…**, it is saved there straight away, with the name you chose there. Without a folder, the app asks each time.
 
 - **PDF:** for printing and sending. It carries its fonts with it.
 - **Word:** to change it later in Word. The PC that opens it needs the same fonts.
-- **JPEG:** one picture for each day, named with its date like `28-12-2026`, 1080 × 1920 at first, for phones and screens. The page is stretched to fill that size. Choose *Shape of the page* for no stretching.
+- **JPEG:** a picture of each day, 1080 × 1920 at first, for phones and screens. The page is stretched to fill that size. Choose *Shape of the page* for no stretching.
 - **WhatsApp:** a simple Word file with a `*` before and after everything bold. Open it, copy the text of a day and paste it into WhatsApp. Those words then show in bold.
-
-**One file, all days** or **One file for each day**: choose it in the same window. Pictures are always one for each day.
 
 ## Bigger or smaller view
 

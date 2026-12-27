@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 import fullmurli
 import murli
+import names
 import options as choices
 import page as layout
 import pageview
@@ -29,13 +30,12 @@ import whatsapp
 import wordfile
 
 APP_NAME = 'Murli Notice Board Maker'
-VERSION = '1.11.0'
+VERSION = '1.12.1'
 TAB_TITLES = {murli.HINDI: 'हिन्दी  Hindi', murli.TELUGU: 'తెలుగు  Telugu'}
 MOST_WEEKS = 60                                 # shown of a folder
-ENDS = {'pdf': '.pdf', 'word': '.docx', 'jpeg': '.jpg', 'whatsapp': ' WhatsApp.docx'}
+ENDS = {'pdf': '.pdf', 'word': '.docx', 'jpeg': '.jpg', 'whatsapp': '.docx'}
 SEVERAL = 'Save multiple files'
-LONGEST_NAME = 150                              # of a file, without the ending
-DATES, SOME_DATES = '{dates}', '04 Jan - 10 Jan'         # in a remembered file name; to show one while there is no text
+SOME_DAYS = [date(2027, 1, day) for day in range(4, 11)]    # to show a file name while there is no text
 WORD_SECONDS, SECONDS_PER_FILE = 90, 15         # Word may be slow the first time. After this, do without it.
 
 # With the usual Segoe UI, Qt draws “తెలుగు” in pieces.
@@ -45,6 +45,7 @@ QTabBar { font-size: 11pt; }
 #paneTitle { font-weight: 600; }
 #quiet { color: palette(placeholder-text); }
 #careful { color: #b87500; }
+#kind { font-weight: 600; }
 #editor { font-size: 12pt; }
 #banner { background: #fff4ce; border: 1px solid #f0d58a; border-radius: 6px; }
 #banner QLabel { color: #5c4400; }
@@ -297,24 +298,8 @@ def documents():
     return os.path.normpath(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
 
 
-def usual_name(language):
-    return f'{DATES} {language} Murli Notice Board'
-
-
-def name_of_a_day(name, dates, day):
-    """The day takes the place of the dates of the week. Without them it comes first, so that no two files have one name."""
-    return name.replace(dates, day) if dates in name else f'{day} {name}'
-
-
-def wrong_name(name):
-    """What is wrong with a file name, or nothing."""
-    if not name or re.search(r'[\\/:*?"<>|]', name):
-        return 'The file name is empty or has one of these signs: \\ / : * ? " < > |'
-    return 'The file name is too long.' if len(name) > LONGEST_NAME else ''
-
-
-def listed(names):
-    *first, last = names
+def listed(words):
+    *first, last = words
     return f'{", ".join(first)} and {last}' if first else last
 
 
@@ -418,73 +403,139 @@ class DayChooser(QDialog):
         self.take.setEnabled(count > 0)
 
 
-class SaveOptions(QDialog):
-    """A folder for each kind of file, so that its Save button needs no questions, and which kinds are saved together.
-    `now` is for the first click on “Save multiple files”: the last button then saves."""
+class KindRows(QObject):
+    """The choices for one kind of file: whether “Save multiple files” makes it, its folder, its name, and one file or one for each day."""
 
-    def __init__(self, parent, language, options, usual, now=False, dates=''):
+    def __init__(self, parent, grid, row, kind, language, options, days, usual, ticked):
         super().__init__(parent)
-        self.now, self.dates = now, dates or SOME_DATES
+        name = choices.KINDS[kind]
+        self.kind, self.days, own = kind, days, options['own_names'][kind]
+        self.usual = names.automatic(kind, language)
+        self.typed = options['names'][kind] or self.usual
+        self.tick = QCheckBox(name, objectName='kind', checked=ticked)
+        self.folder = QLineEdit(options['folders'][kind], placeholderText='No folder chosen')
+        self.folder.setClearButtonEnabled(True)
+        self.folder.setAccessibleName(f'{name} folder')
+        self.folder.textChanged.connect(lambda text: self.tick.setChecked(bool(text.strip())))
+        change = QPushButton('Change…')
+        change.setAccessibleName(f'Change the {name} folder')
+        change.clicked.connect(lambda: self.choose(parent, usual))
+        self.automatic = QRadioButton('Automatic', checked=not own, toolTip='The date comes from the text')
+        self.manual = QRadioButton('Manual', checked=own, toolTip='Type a name of your own')
+        self.name = QLineEdit(enabled=own)
+        self.name.setAccessibleName(f'{name} file name')
+        self.one = QRadioButton('One file, all days', checked=not options['per_day'][kind])
+        self.each = QRadioButton('One file for each day', checked=options['per_day'][kind])
+        for pair in ((self.automatic, self.manual), (self.one, self.each)):
+            group = QButtonGroup(self)
+            for button in pair:
+                group.addButton(button)
+        self.about = QLabel(wordWrap=True)
+        files = [self.one, self.each]
+        if kind == 'jpeg':                      # always one for each day
+            self.size = ImageSize((options['image']['width'], options['image']['height']), (options['width'], options['height']))
+            files = [self.size]
+        for number, (label, widgets, last) in enumerate((('Folder', [self.folder], change),
+                                                         ('Name', [self.automatic, self.manual, self.name], QLabel(ENDS[kind], objectName='quiet')),
+                                                         ('Size' if kind == 'jpeg' else 'Files', [*files, self.about], None))):
+            line = QHBoxLayout()
+            line.setSpacing(10)
+            for widget in widgets:
+                line.addWidget(widget, 1 if isinstance(widget, (QLineEdit, QLabel)) else 0)
+            grid.addWidget(QLabel(label, objectName='quiet'), row + number, 1)
+            grid.addLayout(line, row + number, 2)
+            if last:
+                grid.addWidget(last, row + number, 3)
+        grid.addWidget(self.tick, row, 0)
+        self.manual.toggled.connect(self._by_hand)
+        self.each.toggled.connect(self._show)
+        self.name.textChanged.connect(self._name_typed)
+        self._show()
+
+    def choose(self, parent, usual):
+        folder = ask_folder(parent, self.folder.text() or usual)
+        if folder:
+            self.folder.setText(folder)
+            self.tick.setChecked(True)          # also when the same folder was chosen again
+
+    def place(self):
+        text = self.folder.text().strip()
+        return os.path.normpath(text) if text else ''
+
+    def per_day(self):
+        return self.kind == 'jpeg' or self.each.isChecked()
+
+    def pattern(self):
+        return self.typed if self.manual.isChecked() else self.usual
+
+    def titles(self):
+        return names.titles(self.pattern(), self.days, self.per_day(), self.kind)
+
+    def _by_hand(self, on):
+        self.name.setEnabled(on)
+        self._show()
+        if on:
+            self.name.setFocus()
+            self.name.selectAll()
+
+    def _name_typed(self, text):
+        self.typed = names.keep(text.strip().rstrip('.').strip(), self.days, self.per_day())
+        self._tell()
+
+    def _show(self):
+        """The name of the first file, as it will be."""
+        with QSignalBlocker(self.name):
+            self.name.setText(names.fill(self.pattern(), self.days[:1] if self.per_day() else self.days))
+        self._tell()
+
+    def _tell(self):
+        titles, dated = self.titles(), names.dated(self.pattern())
+        if len(titles) > 1:
+            text = f'{len(titles)} files, up to “{titles[-1]}”' if dated else f'{len(titles)} files, with the date in front: “{titles[0]}”'
+        else:
+            text = '1 file' if dated else '1 file. Without a date, its name always stays the same.'
+        self.about.setText(text)
+        self.about.setObjectName('quiet' if dated else 'careful')
+        self.about.style().polish(self.about)
+
+    def problem(self):
+        name = choices.KINDS[self.kind]
+        if self.place() and not Path(self.place()).is_absolute():
+            return f'Choose the {name} folder with Change….'
+        if self.tick.isChecked() and not self.place():
+            return f'Choose the {name} folder with Change…, or take the tick of {name} away.'
+        wrong = names.problem(max(self.titles(), key=len) if self.pattern() else '')
+        return f'{name}: {wrong}' if wrong else ''
+
+
+class SaveOptions(QDialog):
+    """For each kind of file its folder, its name and its files, so that its Save button needs no questions, and which kinds
+    are saved together. `now` is for the first click on “Save multiple files”: the last button then saves."""
+
+    def __init__(self, parent, language, options, usual, now=False, days=()):
+        super().__init__(parent)
+        self.now = now
         self.setWindowTitle(f'Save multiple {language} files' if now else f'File save options for {language}')
-        about = QLabel(f'Tick the files that “{SEVERAL}” makes, and choose a folder for each. From then on, one click '
-                       'saves them all, without asking.\n\nThe other Save buttons use these folders too. Without a folder, '
-                       'they ask each time.', wordWrap=True)
-        grid = QGridLayout()
+        about = QLabel(f'Tick the files that “{SEVERAL}” makes. One click then saves them all, each into its own folder, without '
+                       'asking. The other Save buttons use the same choices. Without a folder, they ask each time.', wordWrap=True)
+        inside = QWidget()
+        grid = QGridLayout(inside)
+        grid.setContentsMargins(0, 0, 8, 0)
         grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
-        self.usual = usual_name(language).replace(DATES, self.dates)
-        self.typed = options['name'].replace(DATES, self.dates) or self.usual
-        self.automatic = QRadioButton('Automatic', checked=not options['own_name'], toolTip='The date, or the dates of the week, from the text')
-        self.manual = QRadioButton('Manual', checked=options['own_name'], toolTip='Type a name of your own')
-        names = QButtonGroup(self)              # apart from the other two round buttons
-        names.addButton(self.automatic)
-        names.addButton(self.manual)
-        self.name = QLineEdit(self.typed if options['own_name'] else self.usual)
-        self.name.setAccessibleName('File name')
-        self.manual.toggled.connect(self._name_by_hand)
-        self.name.setEnabled(options['own_name'])
-        self.about_name = QLabel(wordWrap=True)
-        self.name.textChanged.connect(self._name_changed)
-        self._name_changed()
-        line = QHBoxLayout()
-        line.addWidget(self.automatic)
-        line.addWidget(self.manual)
-        line.addWidget(self.name, 1)
-        grid.addWidget(QLabel('File name'), 0, 0)
-        grid.addLayout(line, 0, 1, 1, 2)
-        grid.addWidget(self.about_name, 1, 1, 1, 2)
-        self.folders, self.ticks = {}, {}
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(2, 1)
         first = now and not any(options['several'].values())
-        for row, (kind, name) in enumerate(choices.KINDS.items(), 2):
-            folder = options['folders'][kind]
-            tick = self.ticks[kind] = QCheckBox(name, checked=bool(folder) if first else options['several'][kind])
-            field = self.folders[kind] = QLineEdit(folder, placeholderText='No folder chosen')
-            field.setClearButtonEnabled(True)
-            field.setAccessibleName(f'{name} folder')
-            field.textChanged.connect(lambda text, tick=tick: tick.setChecked(bool(text.strip())))
-            change = QPushButton('Change…')
-            change.setAccessibleName(f'Change the {name} folder')
-            change.clicked.connect(lambda _=False, field=field, tick=tick: self._choose(field, tick, usual))
-            for column, widget in enumerate((tick, field, change)):
-                grid.addWidget(widget, row, column)
-        self.size_ = ImageSize((options['image']['width'], options['image']['height']), (options['width'], options['height']))
-        self.one = QRadioButton('One file, all days', checked=not options['per_day'])
-        self.each = QRadioButton('One file for each day', checked=options['per_day'])
-        both = QButtonGroup(self)
-        both.addButton(self.one)
-        both.addButton(self.each)
-        files = QHBoxLayout()
-        files.addWidget(self.one)
-        files.addWidget(self.each)
-        quiet = QLabel('JPEG: one for each day, named like 28-12-2026', objectName='quiet')
-        files.addWidget(quiet)
-        files.addStretch(1)
-        grid.addWidget(QLabel('JPEG size'), row + 1, 0)
-        grid.addWidget(self.size_, row + 1, 1, 1, 2)
-        grid.addWidget(QLabel('Files'), row + 2, 0)
-        grid.addLayout(files, row + 2, 1, 1, 2)
+        self.kinds = {}
+        for number, kind in enumerate(choices.KINDS):
+            line = QFrame(frameShape=QFrame.Shape.HLine, objectName='between')
+            grid.addWidget(line, number * 4, 0, 1, 4)
+            ticked = bool(options['folders'][kind]) if first else options['several'][kind]
+            self.kinds[kind] = KindRows(self, grid, number * 4 + 1, kind, language, options, list(days) or SOME_DAYS, usual, ticked)
+        self.size_ = self.kinds['jpeg'].size
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(inside)
         self.open_after = QCheckBox('Open the folder after saving', checked=options['open_after'])
-        grid.addWidget(self.open_after, row + 3, 1, 1, 2)
         self.problem = QLabel(wordWrap=True)
         self.problem.setStyleSheet('color: #d65151;')
         cancel, done = QPushButton('Cancel'), QPushButton('Save' if now else 'OK', default=True)
@@ -493,77 +544,47 @@ class SaveOptions(QDialog):
         cancel.clicked.connect(self.reject)
         done.clicked.connect(self._finish)
         buttons = QHBoxLayout()
+        buttons.setSpacing(12)
+        buttons.addWidget(self.open_after)
         buttons.addWidget(self.problem, 1)
         buttons.addWidget(cancel)
         buttons.addWidget(done)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 18, 20, 18)
-        outer.setSpacing(14)
+        outer.setContentsMargins(20, 16, 20, 16)
+        outer.setSpacing(12)
         outer.addWidget(about)
-        outer.addLayout(grid)
+        outer.addWidget(scroll, 1)
         outer.addLayout(buttons)
-        self.resize(660, self.sizeHint().height())
+        # As high as everything in it, but never higher than the screen: then the middle part can be scrolled.
+        high = self.sizeHint().height() - scroll.sizeHint().height() + inside.sizeHint().height() + 8
+        self.resize(940, min(high, self.screen().availableGeometry().height() - 50))
         done.setFocus()
 
-    def file_name(self):
-        return self.name.text().strip().rstrip('.').strip()
-
-    def _name_by_hand(self, on):
-        if not on:
-            self.typed = self.file_name() or self.usual         # it is there again when Manual is chosen again
-        self.name.setEnabled(on)
-        self.name.setText(self.typed if on else self.usual)
-        if on:
-            self.name.setFocus()
-            self.name.selectAll()
-
-    def _name_changed(self):
-        name, day = self.file_name(), self.dates.partition(' - ')[0]
-        dated = self.manual.isChecked() is False or self.dates in name
-        self.about_name.setText((f'“{self.dates}” comes from the text and changes by itself.' if dated else
-                                 f'Without “{self.dates}” in it, the name always stays the same.')
-                                + (f' A file for one day: “{name_of_a_day(name, self.dates, day)}”.' if day != self.dates else ''))
-        self.about_name.setObjectName('quiet' if dated else 'careful')
-        self.about_name.style().polish(self.about_name)
-
-    def _choose(self, field, tick, usual):
-        folder = ask_folder(self, field.text() or usual)
-        if folder:
-            field.setText(folder)
-            tick.setChecked(True)               # also when the same folder was chosen again
-
     def _finish(self):
-        wrong = wrong_name(self.file_name())
-        if wrong:
-            self.problem.setText(wrong)
-            return
-        for kind, field in self.folders.items():
-            text, name = field.text().strip(), choices.KINDS[kind]
-            if text and not Path(text).is_absolute():
-                self.problem.setText(f'Choose the {name} folder with Change….')
-                return
-            if not text and self.ticks[kind].isChecked():
-                self.problem.setText(f'Choose the {name} folder with Change…, or take the tick of {name} away.')
-                return
-        if self.now and not any(tick.isChecked() for tick in self.ticks.values()):
-            self.problem.setText('Tick at least one, and choose its folder with Change….')
-            return
-        self.accept()
+        problem = next(filter(None, (rows.problem() for rows in self.kinds.values())), '')
+        word, whatsapp_ = self.kinds['word'], self.kinds['whatsapp']
+        if not problem and word.tick.isChecked() and whatsapp_.tick.isChecked() and word.place().lower() == whatsapp_.place().lower() \
+                and {title.lower() for title in word.titles()} & {title.lower() for title in whatsapp_.titles()}:
+            problem = 'Word and WhatsApp would get the same name in the same folder. Change one name or one folder.'
+        if not problem and self.now and not any(rows.tick.isChecked() for rows in self.kinds.values()):
+            problem = 'Tick at least one, and choose its folder with Change….'
+        self.problem.setText(problem)
+        if not problem:
+            self.accept()
 
     def values(self):
-        return {'folders': {kind: os.path.normpath(field.text().strip()) if field.text().strip() else ''
-                            for kind, field in self.folders.items()},
-                'several': {kind: tick.isChecked() for kind, tick in self.ticks.items()},
-                'own_name': self.manual.isChecked(),
-                'name': (self.file_name() if self.manual.isChecked() else self.typed).replace(self.dates, DATES),
-                'image': dict(zip(('width', 'height'), self.size_.pixels())), 'per_day': self.each.isChecked(),
-                'open_after': self.open_after.isChecked()}
+        def of_each(what):
+            return {kind: what(rows) for kind, rows in self.kinds.items()}
+        return {'folders': of_each(KindRows.place), 'several': of_each(lambda rows: rows.tick.isChecked()),
+                'own_names': of_each(lambda rows: rows.manual.isChecked()),
+                'names': of_each(lambda rows: '' if rows.typed == rows.usual else rows.typed), 'per_day': of_each(KindRows.per_day),
+                'image': dict(zip(('width', 'height'), self.size_.pixels())), 'open_after': self.open_after.isChecked()}
 
 
 class SaveBox(QDialog):
     """The last look at the name, the folder and the kind of file."""
 
-    def __init__(self, parent, name, folder, pages, kind, per_day, image=(1080, 1920), sheet=(612, 1008)):
+    def __init__(self, parent, name, folder, pages, kind, per_day, image=(1080, 1920), sheet=(612, 1008), picture='28-12-2026'):
         super().__init__(parent)
         self.setWindowTitle('Save the page' if pages == 1 else f'Save {pages} pages')
         self.name = QLineEdit(name)
@@ -579,7 +600,7 @@ class SaveBox(QDialog):
         self.one = QRadioButton('One file, all days', checked=not per_day)
         self.each = QRadioButton('One file for each day', checked=per_day)
         self.image = ImageSize(image, sheet)
-        self.about_jpeg = QLabel('JPEG: the name is the date of each day, like 28-12-2026', objectName='quiet')
+        self.about_jpeg = QLabel(f'JPEG: named like “{picture}”. You can change this in File save options.', objectName='quiet')
         self.always = QCheckBox('Save here every time, without asking', toolTip='You can change this in File save options')
         self.problem = QLabel(wordWrap=True)
         self.problem.setStyleSheet('color: #d65151;')
@@ -630,9 +651,16 @@ class SaveBox(QDialog):
         """The ticked kinds of file."""
         return [kind for kind in choices.KINDS if getattr(self, kind).isChecked()]
 
+    def name_of(self, kind):
+        """As it is typed. When several kinds are made, WhatsApp says so in its name: it is a Word file as well."""
+        name = self.name.text().strip().rstrip('.').strip()
+        if len(self.chosen()) == 1:
+            return name
+        return name.removesuffix(' WhatsApp') + (' WhatsApp' if kind == 'whatsapp' else '')
+
     def _finish(self):
-        wrong = wrong_name(self.name.text().strip().rstrip('.'))
-        if wrong:
+        wrong = names.problem(self.name.text().strip().rstrip('.').strip())
+        if wrong and self.chosen() != ['jpeg']:
             self.problem.setText(wrong)
         elif not Path(self.folder.text().strip()).is_absolute():
             self.problem.setText('Choose a folder with Change….')
@@ -1288,7 +1316,7 @@ class LanguagePage(QWidget):
         return self.options['folder'] or documents()
 
     def _save_options(self, now=False):
-        box = SaveOptions(self, self.name, self.options, self._usual_folder(), now, self.week.span())
+        box = SaveOptions(self, self.name, self.options, self._usual_folder(), now, self._days())
         if box.exec() != QDialog.DialogCode.Accepted:
             return False
         self.options.update(box.values())
@@ -1670,9 +1698,14 @@ class LanguagePage(QWidget):
         self._hide_bar()
         return True
 
-    def _file_name(self):
-        own = self.options['own_name'] and self.options['name']
-        return (own or usual_name(self.name)).replace(DATES, self.week.span())
+    def _days(self):
+        return [page.day.date for page in self.pages]
+
+    def _choice(self, kind):
+        """The folder, the name (with marks for the dates), and whether there is a file for each day."""
+        own = self.options['own_names'][kind] and self.options['names'][kind]
+        return (self.options['folders'][kind] or self._usual_folder(), own or names.automatic(kind, self.name),
+                kind == 'jpeg' or self.options['per_day'][kind])
 
     def _save_too_long(self, kinds):
         """Whether to save these, when a day may be too long for its page."""
@@ -1684,67 +1717,68 @@ class LanguagePage(QWidget):
     def save(self, kind):
         if not self._ready_to_save():
             return
-        name = self._file_name()
-        own, image, each = self.options['folders'][kind], self.options['image'], self.options['per_day']
-        kinds, size = [kind], (image['width'], image['height'])
-        if not own:
-            box = SaveBox(self, name, self._usual_folder(), len(self.pages), kind, each, size,
-                          (self.options['width'], self.options['height']))
+        days, image, plan = self._days(), self.options['image'], {kind: self._choice(kind)}
+        size, straight = (image['width'], image['height']), bool(self.options['folders'][kind])
+        if not straight:
+            _, name, each = self._choice('pdf' if kind == 'jpeg' else kind)
+            shown = names.fill(name, days)
+            box = SaveBox(self, shown, self._usual_folder(), len(days), kind, each, size,
+                          (self.options['width'], self.options['height']), names.titles(self._choice('jpeg')[1], days, True, 'jpeg')[0])
             if box.exec() != QDialog.DialogCode.Accepted:
                 return
-            name, kinds, size, each = box.name.text().strip().rstrip('.'), box.chosen(), box.image.pixels(), box.each.isChecked()
-        if not self._save_too_long(kinds):
+            folder, each, size = os.path.normpath(box.folder.text().strip()), box.each.isChecked(), box.image.pixels()
+            own = {one: self._choice(one)[1] for one in choices.KINDS}
+            # A name that was not touched stands for the own name of each kind. A typed one is for all of them, but never for pictures.
+            typed = box.name.text().strip() != shown or own['word'].lower() == own['whatsapp'].lower()
+            plan = {one: (folder, names.keep(box.name_of(one), days, each) if typed and one != 'jpeg' else own[one], each or one == 'jpeg')
+                    for one in box.chosen()}
+        if not self._save_too_long(list(plan)):
             return
-        if not own:
-            self.options['folder'] = os.path.normpath(box.folder.text().strip())
-            if box.always.isChecked():
-                self.options['folders'].update(dict.fromkeys(kinds, self.options['folder']))
-                if name != self._file_name():   # the box is not shown again, so keep what was typed in it
-                    self.options.update(own_name=True, name=name.replace(self.week.span(), DATES))
-            if box.one.isEnabled():
-                self.options['per_day'] = each
-            if 'jpeg' in kinds:
-                self.options['image'] = dict(zip(('width', 'height'), size))
-            self.keep.start()
-            self._sync()
-        self.write(name, 'pdf' in kinds, 'word' in kinds, each, whatsapp='whatsapp' in kinds,
-                   jpeg=size if 'jpeg' in kinds else None, folders={kind: own} if own else None)
+        if not straight:
+            self._remember(plan, box.always.isChecked(), box.one.isEnabled(), size)
+        self.write(plan, jpeg=size if 'jpeg' in plan else None, straight=straight)
+
+    def _remember(self, plan, always, several_days, size):
+        """What was chosen in the save box. When it is not shown again, also the folder and the name."""
+        for kind, (folder, name, each) in plan.items():
+            self.options['folder'] = folder
+            if several_days and kind != 'jpeg':
+                self.options['per_day'][kind] = each
+            if always:
+                self.options['folders'][kind] = folder
+                if name != self._choice(kind)[1]:
+                    self.options['own_names'][kind], self.options['names'][kind] = name != names.automatic(kind, self.name), name
+        if 'jpeg' in plan:
+            self.options['image'] = dict(zip(('width', 'height'), size))
+        self.keep.start()
+        self._sync()
 
     def _save_several(self):
-        """Everything that is ticked in the file save options, each into its own folder. The first time, that is chosen."""
+        """Everything that is ticked in the file save options, each in its own way. The first time, that is chosen."""
         if not self._ready_to_save() or not (self._together() or self._save_options(now=True)):
             return
-        kinds, image = self._together(), self.options['image']
-        if self._save_too_long(kinds):
-            self.write(self._file_name(), 'pdf' in kinds, 'word' in kinds, self.options['per_day'], whatsapp='whatsapp' in kinds,
-                       jpeg=(image['width'], image['height']) if 'jpeg' in kinds else None,
-                       folders={kind: self.options['folders'][kind] for kind in kinds})
+        plan, image = {kind: self._choice(kind) for kind in self._together()}, self.options['image']
+        if self._save_too_long(list(plan)):
+            self.write(plan, jpeg=(image['width'], image['height']) if 'jpeg' in plan else None, straight=True)
 
-    def write(self, name, pdf, word, each=False, existing='', whatsapp=False, jpeg=None, folders=None):
+    def write(self, plan, jpeg=None, existing='', straight=False):
         """Make the files in a temporary folder first, and only then put the finished ones in place.
-        `jpeg` is the width and height of the pictures, `folders` are the kinds with a folder of their own."""
-        wanted = {'pdf': pdf, 'word': word, 'jpeg': jpeg, 'whatsapp': whatsapp}
-        places = {kind: Path((folders or {}).get(kind) or self._usual_folder()) for kind in ENDS if wanted[kind]}
-        sets, span = [(name, self.pages)], self.week.span()
-        if each and len(self.pages) > 1:
-            sets = self._by_day(lambda day, again: name_of_a_day(name, span, day.short + again))
-        pictures = self._by_day(lambda day, again: day.full + again)        # only the date, whatever the other files are called
-        files = [(kind, title) for kind in places for title, _ in (pictures if kind == 'jpeg' else sets)]
-        self.saving = {'places': places, 'straight': bool(folders), 'work': Path(tempfile.mkdtemp(dir=self.temporary)),
-                       'sets': sets, 'pictures': pictures, 'jpeg': jpeg, 'files': files, 'jobs': [], 'lost': [], 'note': '',
-                       'existing': existing, 'text': 'Making the files…', 'options': choices.copy_of(self.options)}
+        `plan` has for each kind its folder, its name and whether there is a file for each day, as _choice gives them.
+        `jpeg` is the width and height of the pictures. `straight`: the folders come from the file save options."""
+        days, work = self._days(), Path(tempfile.mkdtemp(dir=self.temporary))
+        places, sets = {}, {}
+        for kind in (kind for kind in choices.KINDS if kind in plan):
+            folder, name, each = plan[kind]
+            titles = names.titles(name, days, each, kind)
+            places[kind] = Path(folder)
+            sets[kind] = list(zip(titles, [self.pages] if len(titles) == 1 else [[page] for page in self.pages]))
+            (work / kind).mkdir()               # a Word and a WhatsApp file may have the same name
+        files = [(kind, title) for kind, own in sets.items() for title, _ in own]
+        self.saving = {'places': places, 'straight': straight, 'work': work, 'sets': sets, 'jpeg': jpeg, 'files': files, 'jobs': [],
+                       'lost': [], 'note': '', 'existing': existing, 'text': 'Making the files…', 'options': choices.copy_of(self.options)}
         self.saved = []
         self._say()
         self._start(lambda: self._look(places, files), self._make)
-
-    def _by_day(self, title):
-        """[(file name, [page])…]. `title` makes the name from a day and what sets the same date apart, when it is there twice."""
-        seen, sets = {}, []
-        for page in self.pages:
-            seen[page.day.short] = seen.get(page.day.short, 0) + 1
-            again = f' ({seen[page.day.short]})' if seen[page.day.short] > 1 else ''
-            sets.append((title(page.day, again), [page]))
-        return sets
 
     @staticmethod
     def _look(places, files):
@@ -1785,18 +1819,24 @@ class LanguagePage(QWidget):
 
     def _steps(self, job):
         """Make one file after the other, and stop after each with what is being made next."""
-        language, options, kinds = self.language, job['options'], {kind for kind, _ in job['files']}
-        for title, pages in job['sets'] if 'pdf' in kinds else ():
+        language, options = self.language, job['options']
+
+        def files(wanted):
+            for title, pages in job['sets'][wanted] if any(kind == wanted for kind, _ in job['files']) else ():
+                yield title, pages, self._made(job, wanted, title)
+        for title, pages, file in files('pdf'):
             yield 'Making the PDF…'
-            (job['work'] / f'{title}{ENDS["pdf"]}').write_bytes(pdffile.make(pages, language, title))
-        for number, (title, (page,)) in enumerate(job['pictures'] if 'jpeg' in kinds else (), 1):
-            yield f'Making picture {number} of {len(job["pictures"])}…'
-            (job['work'] / f'{title}{ENDS["jpeg"]}').write_bytes(picture.make(page, language, *job['jpeg']))
-        for title, pages in job['sets'] if 'whatsapp' in kinds else ():
-            whatsapp.build(pages, options, language, title, job['work'] / f'{title}{ENDS["whatsapp"]}')
-        if 'word' in kinds:
-            job['jobs'] = [(wordfile.describe(pages, options, language, title), job['work'] / f'{title}{ENDS["word"]}')
-                           for title, pages in job['sets']]
+            file.write_bytes(pdffile.make(pages, language, title))
+        for number, (title, (page,), file) in enumerate(files('jpeg'), 1):
+            yield f'Making picture {number} of {len(job["sets"]["jpeg"])}…'
+            file.write_bytes(picture.make(page, language, *job['jpeg']))
+        for title, pages, file in files('whatsapp'):
+            whatsapp.build(pages, options, language, title, file)
+        job['jobs'] = [(wordfile.describe(pages, options, language, title), file) for title, pages, file in files('word')]
+
+    @staticmethod
+    def _made(job, kind, title):
+        return job['work'] / kind / f'{title}{ENDS[kind]}'
 
     def _next_step(self):
         """The window gets a moment between two files, so that it does not stand still while big pictures are made."""
@@ -1879,7 +1919,7 @@ class LanguagePage(QWidget):
                     # First beside the target, so that a broken connection never leaves half a file.
                     fresh = target.with_name(f'~{target.name}.new')
                     try:
-                        shutil.copyfile(job['work'] / f'{title}{end}', fresh)
+                        shutil.copyfile(self._made(job, kind, title), fresh)
                         os.replace(fresh, target)
                     finally:
                         fresh.unlink(missing_ok=True)
