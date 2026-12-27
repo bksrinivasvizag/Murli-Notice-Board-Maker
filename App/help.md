@@ -75,12 +75,15 @@ One or two letters alone on a last line are pulled up into the line above by its
 1. Click **Save multiple files**. A window opens.
 2. Tick what you want: PDF, Word, JPEG, WhatsApp.
 3. Choose a folder for each one with **Change…**.
-4. Click **Save**.
+4. Beside **File name** choose *Automatic* or *Manual*.
+5. Click **Save**.
 
 **From then on** one click saves them all, each into its own folder, without asking.
 
-- To change the ticks or the folders, click **File save options…** at the top right.
-- Hindi and Telugu each have their own ticks and folders.
+- To change the ticks, the folders or the file name, click **File save options…** at the top right.
+- **File name:** all Save buttons use it. **Automatic** takes the date from the text: a file for one day gets that day, for example `04 Jan Telugu Murli Notice Board`, and a week gets `04 Jan - 10 Jan Telugu Murli Notice Board`. **Manual** takes the name you type. When you leave the dates in it, they change by themselves with the text; without them the name always stays the same.
+- **JPEG files** are always named with the date of the day, like `28-12-2026`. Hindi and Telugu pictures of one day then have the same name, so choose a different folder for each language.
+- Hindi and Telugu each have their own ticks, folders and file name.
 - If a file with the same name is already there, the app asks: *Replace* it, or *Keep both*.
 - If one folder cannot be reached, or one file is open in another program, the others are still saved. The line at the bottom tells which one was not.
 
@@ -90,7 +93,7 @@ One or two letters alone on a last line are pulled up into the line above by its
 
 - **PDF:** for printing and sending. It carries its fonts with it.
 - **Word:** to change it later in Word. The PC that opens it needs the same fonts.
-- **JPEG:** one picture for each day, 1080 × 1920 at first, for phones and screens. The page is stretched to fill that size. Choose *Shape of the page* for no stretching.
+- **JPEG:** one picture for each day, named with its date like `28-12-2026`, 1080 × 1920 at first, for phones and screens. The page is stretched to fill that size. Choose *Shape of the page* for no stretching.
 - **WhatsApp:** a simple Word file with a `*` before and after everything bold. Open it, copy the text of a day and paste it into WhatsApp. Those words then show in bold.
 
 **One file, all days** or **One file for each day**: choose it in the same window. Pictures are always one for each day.
