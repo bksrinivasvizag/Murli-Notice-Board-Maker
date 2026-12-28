@@ -32,6 +32,8 @@ class Taking(unittest.TestCase):
                         again = murli.read(one.text, language).days
                         self.assertEqual([len(again), again[0].info], [1, day.info])
                         self.assertEqual(parts(again[0]), parts(day))
+                        [same] = fullmurli.take(common.as_rtf(path))
+                        self.assertEqual([same.date, same.text, same.missing], [one.date, one.text, []])
 
     def test_a_sunday_leaves_space_for_the_points(self):
         for language in common.FILES:
@@ -78,7 +80,7 @@ class Taking(unittest.TestCase):
             headers = common.month(self.folder / f'{language}.docx', language, days)
             typed = self.folder / f'{language}.txt'
             typed.write_text('\n'.join(murli.open_text(self.folder / f'{language}{n}.docx') for n in range(7)), 'utf-8')
-            for path in (headers, typed):
+            for path in (headers, typed, common.as_rtf(headers)):
                 with self.subTest(language, file=path.name):
                     self.assertEqual([(one.date, one.text, one.missing, one.points_wanted) for one in fullmurli.take(path)],
                                      [(one.date, one.text, one.missing, one.points_wanted) for one in alone])
@@ -158,14 +160,21 @@ class Taking(unittest.TestCase):
         month, other = self.folder / '2027' / '01 Jan 2027', self.folder / '2026' / '12 Dec 2026'
         for folder in (month, other):
             folder.mkdir(parents=True)
-        for name in ('02-01-27.docx', '01 Jan 2027.docx', '~$-01-27.docx', '03-01-27.rtf', 'notes.txt', 'unknown.docx'):
+        for name in ('02-01-27.docx', '01 Jan 2027.docx', '~$-01-27.docx', '03-01-27.rtf', 'notes.txt', 'unknown.docx', 'AM27134.rtf'):
             (month / name).write_bytes(b'')
-        (other / '31-12-2026.docx').write_bytes(b'')
+        (other / 'SM261231.rtf').write_bytes(b'')
+        (other / 'am26126.rtf').write_bytes(b'')
+        (self.folder / 'Sample.txt').write_text('01-01-27\nएक', 'utf-8')
+        (self.folder / 'Sample.rtf').write_text('{\\rtf1 25.01.1969\\par one}', 'ascii')     # it must not hide the folders below
         common.full_murli(month / 'Monday.docx', murli.HINDI, self.week(murli.HINDI)[0], True)
-        here = {'2026-12-28': ['Monday.docx'], '2027-01-01': ['01 Jan 2027.docx'], '2027-01-02': ['02-01-27.docx']}
+        here = {'2026-12-28': ['Monday.docx'], '2027-01-01': ['01 Jan 2027.docx'], '2027-01-02': ['02-01-27.docx'],
+                '2027-01-03': ['03-01-27.rtf']}
         self.assertEqual(names(month), here)
-        self.assertEqual(names(self.folder), {'2026-12-31': ['31-12-2026.docx'], '2027-01-01': here['2027-01-01'], '2027-01-02': here['2027-01-02']})
-        self.assertEqual(names(self.folder / '2027'), {day: found for day, found in here.items() if day != '2026-12-28'})
+        dated = {day: found for day, found in here.items() if day != '2026-12-28'}
+        below = {'2026-12-06': ['am26126.rtf'], '2026-12-31': ['SM261231.rtf'], **dated}
+        self.assertEqual([names(self.folder / '2027'), names(self.folder)], [dated, below])
+        (self.folder / 'Sample.rtf').write_text('{\\rtf1 04-01-27\\par one}', 'ascii')
+        self.assertEqual(names(self.folder), {**below, '2027-01-04': ['Sample.rtf']})
         with self.assertRaises(OSError):
             fullmurli.in_folder(self.folder / 'nowhere')
         week = self.week(murli.HINDI)

@@ -30,11 +30,12 @@ import whatsapp
 import wordfile
 
 APP_NAME = 'Murli Notice Board Maker'
-VERSION = '1.12.1'
+VERSION = '1.13.0'
 TAB_TITLES = {murli.HINDI: 'हिन्दी  Hindi', murli.TELUGU: 'తెలుగు  Telugu'}
 MOST_WEEKS = 60                                 # shown of a folder
 ENDS = {'pdf': '.pdf', 'word': '.docx', 'jpeg': '.jpg', 'whatsapp': '.docx'}
 SEVERAL = 'Save multiple files'
+CAN_OPEN = f'Word, RTF or text ({" ".join("*" + end for end in murli.READS)})'
 SOME_DAYS = [date(2027, 1, day) for day in range(4, 11)]    # to show a file name while there is no text
 WORD_SECONDS, SECONDS_PER_FILE = 90, 15         # Word may be slow the first time. After this, do without it.
 
@@ -325,8 +326,8 @@ class DayChooser(QDialog):
             top.addWidget(widget)
         weeks = fullmurli.by_week(files)
         about = QLabel('Click a week to choose it, or tick single days.' if files else
-                       'There are no Word files (.docx) with a date in this folder. Choose another one with “Change…”. '
-                       'The old .rtf files cannot be used.', wordWrap=True)
+                       'There are no Word, RTF or text files with a date in this folder. Choose another one with “Change…”.',
+                       wordWrap=True)
         inside, first = QWidget(), None
         grid = QGridLayout(inside)
         grid.setHorizontalSpacing(14)
@@ -915,14 +916,14 @@ class LanguagePage(QWidget):
             button.setProperty('chip', 'yes')
             self.left_group.addButton(button)
             button.clicked.connect(lambda _, n=number: self._show_left(n))
-        self.full = QPushButton('Full Murlis', toolTip='Take only the parts for the notice board from the Word files of '
+        self.full = QPushButton('Full Murlis', toolTip='Take only the parts for the notice board from the Word or RTF files of '
                                 'whole Murlis. On a Sunday, type the points yourself.')
         menu = QMenu(self.full)
         self.from_folder, self.from_files = menu.addAction('From a folder…'), menu.addAction('From files, or one file with many days…')
         self.from_folder.triggered.connect(self._full_folder)
         self.from_files.triggered.connect(self._choose_full)
         self.full.setMenu(menu)
-        opening, clear = QPushButton('Open file…', toolTip='Open a Word or text file with Unicode text'), QPushButton('Clear')
+        opening, clear = QPushButton('Open file…', toolTip='Open a Word, RTF or text file with Unicode text'), QPushButton('Clear')
         opening.clicked.connect(self._choose_text)
         clear.clicked.connect(self._clear)
         top = QHBoxLayout()
@@ -1132,7 +1133,7 @@ class LanguagePage(QWidget):
 
     def _choose_text(self):
         start = self.store.options[self.language].get('folder') or documents()
-        name, _ = QFileDialog.getOpenFileName(self, f'Open {self.name} Unicode text', start, 'Word or text (*.docx *.txt)')
+        name, _ = QFileDialog.getOpenFileName(self, f'Open {self.name} Unicode text', start, CAN_OPEN)
         if name:
             self.open_text(name)
 
@@ -1154,7 +1155,7 @@ class LanguagePage(QWidget):
 
     def _choose_full(self):
         names, _ = QFileDialog.getOpenFileNames(self, f'Choose the full {self.name} Murli files', self.options['full_folder']
-                                                or documents(), 'Word or text (*.docx *.txt)')
+                                                or documents(), CAN_OPEN)
         if names:
             self.options['full_folder'] = os.path.normpath(os.path.dirname(names[0]))
             self.keep.start()
@@ -2186,7 +2187,7 @@ class MainWindow(QMainWindow):
 
     def _dropped(self, event):
         names = [url.toLocalFile() for url in event.mimeData().urls()]
-        files = [name for name in names if name.lower().endswith(('.docx', '.txt'))]
+        files = [name for name in names if name.lower().endswith(murli.READS)]
         return files or [name for name in names if name and os.path.isdir(name)][:1]
 
     def dragEnterEvent(self, event):

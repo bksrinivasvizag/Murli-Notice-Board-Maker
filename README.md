@@ -13,7 +13,7 @@ Run the file. If “Windows protected your PC” appears, click *More info*, the
 ## What it does
 
 - **Text on the left, finished pages on the right.** Paste the week's text or open a file. Each date gets its own page, with the letters as big as the page allows.
-- **Full Murlis:** takes only the parts for the notice board out of the Word files of whole Murlis, from a folder, from several files, or from one file with a whole month.
+- **Full Murlis:** takes only the parts for the notice board out of the Word or RTF files of whole Murlis, from a folder, from several files, or from one file with a whole month.
 - **Your own look:** page size, margins, fonts and sizes for each kind of heading, spaces, and signs before points. Click on the page to change a heading, a word or a line break.
 - **Save multiple files:** one click saves PDF, Word, JPEG and WhatsApp files. Each kind has its own folder, its own file name (automatic from the date, or typed), and one file for all days or one for each day.
 - Everything is remembered for the next week.

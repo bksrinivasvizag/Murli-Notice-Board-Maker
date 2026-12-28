@@ -8,7 +8,7 @@ The file of a Sunday has no points for the board, so empty lines are left where 
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
 
@@ -26,6 +26,7 @@ NOTE = re.compile(r'^(?:विशेष\s+(?:नोट|सूचना)|आज\s
 NUMBER_AT_END = re.compile(r'(?<=[।.!?”"])\s*\d{1,2}\s*/\s*\d{1,2}$')            # the page number, typed after the last word
 EMPTY_LINES = ['', '', '']                      # the place for the points of a Sunday
 LEVELS = 2                                      # how far below the chosen folder files are looked for
+SHORT_NAME = re.compile(r'^[A-Z]{2}[\s_\-]*(\d\d)(\d\d)(\d{1,2})(?!\d)', re.I)       # “SM26126.rtf” and “AM261213.rtf”: year, month, day
 MOST_UNNAMED = 40                               # files without a date in their name have to be opened to find it
 A_MONTH = re.compile(rf'(?:{"|".join(murli.MONTHS)})[a-z]*[\s.,\-_/]*\d{{4}}', re.I)                  # “January 2027 Murli.docx”
 ONE_MORE = re.compile(rf'\d{{1,2}}[\s.\-/]*(?:\d{{1,2}}|{"|".join(murli.MONTHS)})', re.I)           # “01-01-27 to 07-01-27.docx”
@@ -250,36 +251,52 @@ def is_full(text):
     return any(sum(len(line.text) for line in own) > SHORT for _, _, own in _by_day(_lines([(text, 0, 0)])))
 
 
+def _named(name):
+    """(the date in a file name, the rest of the name)"""
+    when, rest = murli._day_of(name)
+    short = SHORT_NAME.match(name)
+    if not when and short:
+        try:
+            return date(2000 + int(short[1]), int(short[2]), int(short[3])), name[short.end():]
+        except ValueError:
+            pass
+    return when, rest
+
+
 def in_folder(folder):
-    """{date: [paths]} of the Murli files in a folder. Only when it has none are the folders inside it looked through."""
-    level = [str(folder)]
+    """{date: [paths]} of the Murli files in a folder. Only when it has none are the folders inside it looked through.
+    A file without a date in its name may be anything, so these folders are then looked through as well."""
+    level, found, nameless = [str(folder)], {}, {}
     for depth in range(LEVELS + 1):
-        found, below, unnamed = {}, [], []
+        below, unnamed = [], []
         for place in level:
             with os.scandir(place) as entries:
                 for entry in entries:
                     name, end = os.path.splitext(entry.name)
                     if entry.is_dir():
                         below.append(entry.path)
-                    elif end.lower() in ('.docx', '.txt') and not name.startswith('~'):
-                        when, rest = murli._day_of(name)
+                    elif end.lower() in murli.READS and not name.startswith('~'):
+                        when, rest = _named(name)
                         many = when and ONE_MORE.search(rest) or not when and A_MONTH.search(name)
-                        if many or not when and depth == 0 and end.lower() == '.docx':
-                            unnamed.append((entry.path, when))
+                        if many or not when and depth == 0 and end.lower() != '.txt':
+                            unnamed.append((entry.path, when, found if many else nameless))
                         elif when:
                             found.setdefault(when, []).append(entry.path)
-        for path, named in unnamed[:MOST_UNNAMED]:
+        for path, named, into in unnamed[:MOST_UNNAMED]:
             for when in _dates_inside(path) or ([named] if named else []):
-                found.setdefault(when, []).append(path)
+                into.setdefault(when, []).append(path)
         if found:
-            return dict(sorted(found.items()))
+            break
         level = below
-    return {}
+    for when, paths in nameless.items():
+        found.setdefault(when, []).extend(paths)
+    return dict(sorted(found.items()))
 
 
 def _dates_inside(path):
+    """Without the dates of long ago, when an Avyakt Murli was spoken for the first time."""
     try:
-        return list(dict.fromkeys(when for when, _, _ in _by_day(_lines(murli.open_lines(path)))))
+        return list(dict.fromkeys(when for when, _, _ in _by_day(_lines(murli.open_lines(path))) if when.year >= 2000))
     except Exception:
         return []
 

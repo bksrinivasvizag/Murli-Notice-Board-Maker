@@ -1,12 +1,14 @@
 """The window, used as a person would."""
 import json
+import os
 import re
 import unittest
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import common
-from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QImage, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -741,6 +743,28 @@ class Window(unittest.TestCase):
             answers[:] = [yes]                                  # the same file, found in its folder
             self.read(page, lambda: self.window.open_files([str(self.folder)]))
             self.assertEqual([[d.short for d in page.week.days], len(seen), page.status.property('kind')], [['30 Dec', '31 Dec'], 6, 'done'])
+
+    def test_rtf_files(self):
+        page = self.load(murli.TELUGU)
+        days = page.week.days
+        files = [str(common.as_rtf(common.full_murli(self.folder / f'{n}.docx', murli.TELUGU, days[n], False))) for n in (0, 1)]
+        short = self.folder / 'short.rtf'
+        short.write_text('{\\rtf1\\ansi 28-12-26\\par {\\b \\u3114?\\u3074?}\\par}', 'ascii')
+        dropped = QMimeData()
+        dropped.setUrls([QUrl.fromLocalFile(path) for path in (*files, str(self.folder / 'a.pdf'))])
+        self.assertEqual([os.path.normpath(path) for path in self.window._dropped(SimpleNamespace(mimeData=lambda: dropped))], files)
+        for act, found in ((page.from_files.trigger, ['28 Dec', '29 Dec']), (page._choose_text, ['28 Dec'])):
+            page.set_text('')
+            with patch.object(window.QFileDialog, 'getOpenFileNames', return_value=(files, '')) as many, \
+                    patch.object(window.QFileDialog, 'getOpenFileName', return_value=(files[0], '')) as one:
+                self.read(page, act)
+            self.assertIn('*.rtf', (many.call_args or one.call_args).args[3])
+            self.assertEqual([[d.short for d in page.week.days], page.status.property('kind')], [found, 'done'])
+        page.open_text(str(short))
+        self.assertEqual(page.editor.toPlainText(), '28-12-26\nప\u0c02')
+        short.write_text('no RTF', 'ascii')
+        page.open_text(str(short))
+        self.assertEqual([page.status.property('kind'), page.status.text()], ['failed', 'This is not an RTF file that can be read.'])
 
     def test_a_folder_that_is_gone(self):
         page = self.load(murli.HINDI)

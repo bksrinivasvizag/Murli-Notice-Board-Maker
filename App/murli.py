@@ -7,8 +7,11 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
+import rtf
+
 TELUGU, HINDI = 'telugu', 'hindi'
 NAMES = {HINDI: 'Hindi', TELUGU: 'Telugu'}
+READS = '.docx', '.rtf', '.txt'      # the files that can be opened
 MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
 
 # What a paragraph can be. 'label' and the lines around the text are added when the page is made.
@@ -316,22 +319,46 @@ def _closed(text):
 # ---------------------------------------------------------------- files
 
 def open_text(path):
-    """The text of a Word or plain text file, in the form the app reads."""
+    """The text of a Word, RTF or plain text file, in the form the app reads."""
     return '\n'.join(text for text, _, _ in open_lines(path)).strip('\n')
 
 
 def open_lines(path):
     """The same as (text, how much of it is bold: 0 to 1, indent in points) for every paragraph."""
     path = Path(path)
-    if path.suffix.lower() == '.docx':
+    with open(path, 'rb') as file:
+        start = file.read(64)
+        data = b'' if start[:2] == b'PK' else start + file.read()       # Word files are packed
+    if rtf.is_rtf(start):                       # also when the name says .docx or .txt
+        return _rtf_lines(data)
+    if start[:2] == b'PK' or path.suffix.lower() == '.docx':
         return _word_lines(path)
-    data = path.read_bytes()
+    if path.suffix.lower() == '.rtf':
+        raise ValueError('This is not an RTF file that can be read.')
     for coding in ('utf-8-sig', 'utf-16') if data[:2] not in (b'\xff\xfe', b'\xfe\xff') else ('utf-16',):
         try:
             return [(line, 0, 0) for line in re.split(r'\r\n|\r|\n', data.decode(coding))]
         except UnicodeDecodeError:
             continue
     raise ValueError('This file is not Unicode text.')
+
+
+def _with_dates(sections):
+    """The lines of all sections. Where a day has its date only in the page header, it is put above its text."""
+    lines = []
+    for heads, own in sections:
+        top = [text for text in heads if _day_of(text)[0]]
+        if top and not any(_day_of(text)[0] for text, _, _ in own[:3]):
+            lines += [('', 0, 0), (top[0], 0, 0)]
+        lines += own
+    return lines
+
+
+def _rtf_lines(data):
+    try:
+        return _with_dates(rtf.sections(data))
+    except Exception as error:
+        raise ValueError('This is not an RTF file that can be read.') from error
 
 
 def _word_lines(path):
@@ -386,15 +413,12 @@ def _word_lines(path):
             else:
                 yield marker(item) + item.text, bold(item), (item.paragraph_format.left_indent or Pt(0)).pt
 
-    lines = []
+    sections = []
     for section in document.sections:
-        own = list(paragraphs(section.iter_inner_content()))
         heads = [section.header] + [section.first_page_header] * bool(section.different_first_page_header_footer)
-        top = [p.text for head in heads if not head.is_linked_to_previous for p in head.paragraphs if _day_of(p.text)[0]]
-        if top and not any(_day_of(line)[0] for line, _, _ in own[:3]):
-            lines += [('', 0, 0), (top[0], 0, 0)]
-        lines += own
-    return lines
+        sections.append(([p.text for head in heads if not head.is_linked_to_previous for p in head.paragraphs],
+                         list(paragraphs(section.iter_inner_content()))))
+    return _with_dates(sections)
 
 
 def likely_language(text):

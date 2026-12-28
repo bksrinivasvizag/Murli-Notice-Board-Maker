@@ -95,6 +95,29 @@ def month(path, language, days):
     return path
 
 
+def as_rtf(path):
+    """The same text as an RTF file, written the way Word does it."""
+    from docx import Document
+    from docx.shared import Pt
+
+    def signs(text):
+        units = memoryview(text.encode('utf-16-le')).cast('h')
+        return ''.join('\\tab ' if unit == 9 else (f'\\{chr(unit)}' if chr(unit) in '{}\\' else chr(unit)) if 0 <= unit < 128
+                       else f"\\u{unit}\\'3f" for unit in units)
+    made = ['{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0{\\fonttbl{\\f0\\froman\\fcharset0 Times New Roman;}}{\\stylesheet{\\s0 Normal;}}\n']
+    for number, section in enumerate(Document(path).sections):
+        made.append('\\sect ' if number else '')
+        if not section.header.is_linked_to_previous:
+            made.append(f'{{\\header \\pard\\plain {{{signs(section.header.paragraphs[0].text)}}}\\par }}\n')
+        for paragraph in section.iter_inner_content():
+            made.append(f'\\pard\\plain \\li{int((paragraph.paragraph_format.left_indent or Pt(0)).pt * 20)}\\f0\\fs28 ')
+            made += [f'{{{chr(92)}b {signs(run.text)}}}' if run.bold else f'{{{signs(run.text)}}}' for run in paragraph.runs]
+            made.append('\\par\n')
+    path = Path(path).with_suffix('.rtf')
+    path.write_text(''.join(made) + '}', 'ascii')
+    return path
+
+
 def folder(test):
     own = tempfile.TemporaryDirectory()
     test.addCleanup(own.cleanup)

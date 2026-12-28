@@ -12,16 +12,18 @@ Each day starts with its date, for example `28-12-26`.
 
 ## Taking text from full Murlis
 
-**Full Murlis** takes only the parts for the notice board out of the Word files of whole Murlis: main heading, question and answer, song, Dharna points, Vardan, Slogan and the Avyakt part.
+**Full Murlis** takes only the parts for the notice board out of the Word or RTF files of whole Murlis: main heading, question and answer, song, Dharna points, Vardan, Slogan and the Avyakt part.
 
 - **From a folder…** shows the days that have a file in a folder. Click a week, or tick single days, then click **Take**. The app remembers the folder. **Change…** chooses another one. When you choose the folder above the months, weeks that run over two months are complete.
-- **From files, or one file with many days…** lets you choose the files yourself. Hold *Ctrl* or *Shift* to choose more than one. When one Word file holds many days, for example a whole month, its days are shown: click a week or tick single days.
+- **From files, or one file with many days…** lets you choose the files yourself. Hold *Ctrl* or *Shift* to choose more than one. When one file holds many days, for example a whole month, its days are shown: click a week or tick single days.
 
 You can also drag files or a folder onto the window.
 
 Days of the same week that are already in the text stay. Other weeks are replaced. The line at the bottom tells what was not found in a file.
 
-**Files that can be read:** Word files (`.docx`) and text files (`.txt`). PageMaker files, old Word files (`.doc`) and `.rtf` files cannot be read. Open those in their own program and save them as `.docx`.
+**Files that can be read:** Word files (`.docx`), RTF files (`.rtf`) and text files (`.txt`), typed in Unicode. The date is taken from the file name, like `01-01-27.docx` or `SM261228.rtf` (year, month, day), or else from the text inside.
+
+PageMaker files and old Word files (`.doc`) cannot be read. Open those in their own program and save them as `.docx`.
 
 ## Sundays
 
