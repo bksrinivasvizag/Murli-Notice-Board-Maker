@@ -38,6 +38,32 @@ class Reading(unittest.TestCase):
         blocks = murli.read('28-12-26\n“मीठे बच्चे\nप्रश्न:- कब?\nउत्तर:- अब।', murli.HINDI).days[0].blocks
         self.assertEqual([b.kind for b in blocks], ['main', 'qa', 'qa'])
 
+    def test_a_heading_without_its_closing_quote_ends_where_another_part_begins(self):
+        for after, kinds in (('వరదానము:- సుఖీ భవ\nబాబా', ['main', 'center', 'body']), ('స్లోగన్:- సంతోషము', ['main', 'center']),
+                             ('ధారణ కొరకు ముఖ్య సారము:-\n1. బాబా', ['main', 'section', 'sunday']), ('1. బాబా\n2. తోడు', ['main', 'sunday', 'sunday']),
+                             ('అవ్యక్త ప్రేరణలు', ['main', 'under']), ('\nబాబా తోడు', ['main', 'sunday']), ('బాబా ' * 90, ['main', 'sunday']),
+                             ('రెండవ వరుస”\nబాబా', ['main', 'sunday']), ('\nరెండవ వరుస”', ['main']), ('రెండవ వరుస\nమూడవది”', ['main'])):
+            blocks = murli.read(f'27-12-26\n“కొత్త సంవత్సరము\n{after}', murli.TELUGU).days[0].blocks
+            self.assertEqual([block.kind for block in blocks], kinds, after[:30])
+
+    def test_a_part_corrected_on_a_sunday(self):
+        text = '27-12-26\n“సంవత్సరము”\nఒకటి\nసుఖీ భవ\nబాబా'
+        for kinds, wanted in (({}, ['main', 'sunday', 'sunday', 'sunday']), ({'2026-12-27|2': ['సుఖీ భవ', 'center']}, ['main', 'sunday', 'center', 'body']),
+                              ({'2026-12-27|1': ['ఒకటి', 'point']}, ['main', 'point', 'sunday', 'sunday'])):
+            self.assertEqual([block.kind for block in murli.read(text, murli.TELUGU, kinds).days[0].blocks], wanted)
+
+    def test_where_a_part_comes_from(self):
+        text = '27-12-26\n\n“కొత్త\x0bసంవత్సరము”\nవరదానము:-\n\n సుఖీ  భవ\u2028బాబా'
+        blocks = murli.read(text, murli.TELUGU).days[0].blocks
+        self.assertEqual([(b.first, b.last) for b in blocks], [(2, 3), (4, 6), (7, 7)])
+        places = murli.line_places(text)
+        self.assertEqual([len(places), text[slice(*places[6])], text[slice(*places[7])]], [8, ' సుఖీ  భవ', 'బాబా'])
+
+    def test_a_heading_that_is_cut(self):
+        for given, wanted in ((('“ఒకటి', 'వరదానము'), ('“ఒకటి”', 'వరదానము')), (('“ఒకటి', 'రెండు”'), ('“ఒకటి”', 'రెండు')), (('ఒకటి', 'రెండు”'), ('ఒకటి', 'రెండు”')),
+                              (('“ఒకటి', '“రెండు”'), ('“ఒకటి”', '“రెండు”')), (('“ఒకటి”', 'రెండు'), ('“ఒకటి”', 'రెండు')), (("'ఒకటి", ''), ("'ఒకటి'", ''))):
+            self.assertEqual(murli.cut_heading(*given), wanted)
+
     def test_missing_dates_and_no_dates(self):
         week = murli.read('28-12-26\nabc\n30-12-26\ndef', murli.HINDI)
         self.assertEqual([d.day for d in week.missing()], [29])

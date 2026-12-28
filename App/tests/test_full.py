@@ -112,6 +112,14 @@ class Taking(unittest.TestCase):
         self.assertEqual(fullmurli.take(self.folder / 'a.docx')[0].text.split('\n')[1:],
                          ['“मीठे बच्चे, रेस करो”', 'वरदान:- सुखी भव', 'खुश रहो।', 'अव्यक्त इशारे', 'फालो फादर', 'ब्रह्मा बाप समान बनो।'])
 
+    def test_a_heading_typed_in_two_paragraphs(self):
+        long, rest = 'బాబా ' * 900, '\nవరదానము:- సుఖీ భవ\nతోడు'
+        path = self.folder / 'a.txt'
+        for heading, wanted in (('“కొత్త సమాధాన\nస్వరూపులుగా అవ్వండి”', '“కొత్త సమాధాన స్వరూపులుగా అవ్వండి”'), ('“కొత్త\nసమాధాన', '“కొత్త'), ('కొత్త\n“సమాధాన”', 'కొత్త')):
+            path.write_text(f'27-12-26\n{heading}\nఓంశాంతి. {long}{rest}', 'utf-8')
+            [one] = fullmurli.take(path)
+            self.assertEqual([one.text.split('\n')[1:6], one.missing, one.points_wanted], [[wanted, '', '', '', 'వరదానము:- సుఖీ భవ'], ['slogan', 'under'], True])
+
     def test_a_point_whose_next_line_is_not_indented(self):
         lines = ['04-01-27\tप्रातःमुरली\tओम् शान्ति\t“बापदादा”\tमधुबन', '“मीठे बच्चे”', 'प्रश्न:- कब?', 'उत्तर:- अब।',
                  'ओम् शान्ति। ' + 'बच्चे ' * 14, *['बच्चे ' * 14] * 60, 'धारणा के लिए मुख्य सार:-', '1) एक बाप को', 'याद करना है।',

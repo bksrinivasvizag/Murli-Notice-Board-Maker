@@ -66,7 +66,16 @@ One or two letters alone on a last line are pulled up into the line above by its
 
 ## Parts found, and signs before points
 
-**Parts found**, above the text, shows what each paragraph was taken for. If one is wrong, choose the right part there. Points on a Sunday are *Sunday points*.
+**Parts found**, above the text, shows what each paragraph was taken for. If one is wrong, choose the right part on the left. Points on a Sunday are *Sunday points*.
+
+**When the text of a part is wrong,** click in it and correct it there. The text and the page change with it.
+
+- **Two parts are stuck together,** for example the Vardan at the end of the main heading: click just before the Vardan and press **Enter**. It becomes a part of its own.
+- **One part was cut in two:** click at the beginning of the second one and press **Backspace**. It joins the part above.
+- **Some words belong to another part:** select them, press **Ctrl+X**, click in the right part and press **Ctrl+V**.
+- **A part is missing:** press **Enter** at the end of the part above it, then type or paste the text.
+- **By mouse:** select words and right-click them. *Make the selected words a part of their own* lets you choose what they are.
+- **Ctrl+Z** takes the last change back.
 
 **Sign before points:** click **Bold and headings…** and look under *In front*. Choose what stands before *Points* and before *Sunday points*: as typed, 1. 2. 3., a sign like ❖, or *Other sign…* for your own.
 
@@ -131,7 +140,7 @@ In the **Help** menu you can look for a new version at any time, or switch this 
 ## If something is not right
 
 - **“No date was found”:** each day must start with its date, for example `28-12-26`.
-- **A paragraph looks wrong:** click **Parts found** and choose the right part.
+- **A paragraph looks wrong, or two are stuck together:** click **Parts found** and correct it there.
 - **The text runs past the page:** tick **Fill the page**, or make the text smaller.
 - **A folder cannot be reached:** see that the network is on, or choose another folder in **File save options…**.
 - **A file “is open in another program”:** close it there, then save again.

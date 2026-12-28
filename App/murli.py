@@ -39,6 +39,9 @@ WORDS = {
 OM_SHANTI = r'(?:ఓం\s?శాంతి|ओम्?\s?शान्ति|ओम्?\s?शांति)'
 MARK = r'\s*(?:[:ఃः]\s*)*[-–—]*'            # the ":-" after a label, in all the ways it is typed
 QUOTES = '“”"\'‘’„«» '
+PAIRS = {'“': '”"', '"': '"”', '‘': '’\'', "'": "'’"}        # an opening quote, and what may close it
+LONGEST_HEADING = 400
+LINE_END = re.compile(r'\r\n|[\r\n\u2028\u2029\u000b\u000c]')
 # Signs nobody sees, which come along with text from web pages and chats
 UNSEEN = re.compile('[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]')
 ALIKE = .75                         # from here on, two paragraphs are the same one with a correction
@@ -52,6 +55,8 @@ class Block:
     kind: str
     text: str
     label: str = ''             # "ప్రశ్న:-", "1." or "❖"
+    first: int = field(default=0, compare=False)            # the lines of the pasted text it comes from
+    last: int = field(default=0, compare=False)
 
 
 @dataclass
@@ -88,6 +93,12 @@ class Week:
             return ''
         first, last = self.days[0].short, self.days[-1].short
         return first if first == last else f'{first} - {last}'
+
+
+def line_places(text):
+    """[(where it begins, where it ends)] of the lines that read() counts."""
+    ends = [(found.start(), found.end()) for found in LINE_END.finditer(text)]
+    return list(zip([0, *(end for _, end in ends)], [*(start for start, _ in ends), len(text)]))
 
 
 def clean(text):
@@ -160,7 +171,7 @@ def read(text, language, kinds=None, title=''):
     titles = {t.strip(QUOTES) for t in (*words['title'], title)} - {''}
     days, ignored, day = [], [], None
     waiting = None              # a block whose text goes on in the next line
-    after_under = False
+    after_under = gap = False   # `gap`: there was an empty line
 
     for number, line in enumerate(clean(text).split('\n')):
         when, rest = _day_of(line)
@@ -172,6 +183,7 @@ def read(text, language, kinds=None, title=''):
             waiting, after_under = None, False
             continue
         if not line or line.strip(QUOTES) in titles:
+            gap = gap or not line
             continue
         if len(line) < 110 and (re.search(r'www\.|madhubanmurli', line, re.I) or
                                 (words['site'] in line and len(line) < 60)):
@@ -185,8 +197,14 @@ def read(text, language, kinds=None, title=''):
         def has(kind):
             return label(language, kind, line)
 
-        if waiting and not (waiting.kind == 'main' and has('qa')):      # a heading whose closing quote was forgotten
-            waiting.text = f'{waiting.text} {line}'.strip()
+        apart, gap = gap, False
+        joined = f'{waiting.text} {line}'.strip() if waiting else ''
+        if waiting and waiting.kind == 'main' and (             # its closing quote was forgotten, and this is not its next line
+                has('qa') or has('center') or has('section') or is_dharna(language, line) or line.startswith(words['under_open'])
+                or POINT.match(line) or len(joined) > LONGEST_HEADING or apart and not _closed(joined)):
+            waiting = None
+        if waiting:
+            waiting.text, waiting.last = joined, number
             if waiting.kind != 'main' or _closed(waiting.text):
                 waiting = None
             continue
@@ -210,6 +228,7 @@ def read(text, language, kinds=None, title=''):
             block.kind = 'main'
         # “अव्यक्त इशारे” is followed by a second heading, unless both are typed on one line.
         after_under = block.kind == 'under' and not after_under and not re.search(r'[:\-–—]\s*\S', line)
+        block.first = block.last = number
         day.blocks.append(block)
 
         if block.kind in ('qa', 'point') and not block.text:
@@ -220,12 +239,14 @@ def read(text, language, kinds=None, title=''):
             waiting = block                                 # a heading typed over several lines
 
     for day in days:
-        if day.date.weekday() == 6:
-            _sunday(day)
+        asked, corrected = any(block.kind == 'qa' for block in day.blocks), set()
         for index, block in enumerate(day.blocks):
             source, kind = kinds.get(f'{day.key}|{index}', ('', ''))
             if source == block.text and kind in KINDS:
                 block.kind = kind
+                corrected.add(index)
+        if day.date.weekday() == 6:
+            _sunday(day, asked, corrected)
     return Week(days, ' '.join(ignored))
 
 
@@ -299,21 +320,37 @@ def follow(days, *stores):
     return moved
 
 
-def _sunday(day):
-    """Points on a Sunday get a sign of their own. They may also be typed without a number or a sign."""
-    points = [block for block in day.blocks if block.kind == 'point']
-    if not points and all(block.kind != 'qa' for block in day.blocks):
+def _sunday(day, asked, corrected):
+    """Points on a Sunday get a sign of their own. They may also be typed without a number or a sign.
+    What the person `corrected` stays as it is."""
+    free = [(n, block) for n, block in enumerate(day.blocks) if n not in corrected]
+    points = [block for _, block in free if block.kind == 'point']
+    if not points and not asked:
         end = next((n for n, block in enumerate(day.blocks) if block.kind in ('center', 'under')), len(day.blocks))
-        points = [block for block in day.blocks[:end] if block.kind == 'body']
+        points = [block for n, block in free if n < end and block.kind == 'body']
     for block in points:
         block.kind = 'sunday'
 
 
 def _closed(text):
     """False while a heading that opened with a quote has not reached the closing one."""
-    pairs = {'“': '”"', '"': '"”', '‘': '’\'', "'": "'’"}
-    return (text[:1] not in pairs or len(text) > 400 or text[-1] in '”"’\'' and len(text) > 1
-            or any(q in text[1:] for q in pairs[text[0]]))
+    return (text[:1] not in PAIRS or len(text) > LONGEST_HEADING or text[-1] in '”"’\'' and len(text) > 1
+            or any(q in text[1:] for q in PAIRS[text[0]]))
+
+
+def is_heading(text):
+    """True when nothing of it is missing, and it is not too long for one."""
+    return len(text) <= LONGEST_HEADING and _closed(text)
+
+
+def cut_heading(text, rest):
+    """A heading that ends earlier than before keeps its closing quote."""
+    if text and not _closed(text):
+        ends = PAIRS[text[0]]
+        text += ends[0]
+        if rest[-1:] in tuple(ends) and not any(quote in rest[:-1] for quote in PAIRS):
+            rest = rest[:-1].rstrip()
+    return text, rest
 
 
 # ---------------------------------------------------------------- files

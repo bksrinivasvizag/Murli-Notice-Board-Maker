@@ -166,7 +166,8 @@ def _parts(lines, language):
         size = next((n for n, line in enumerate(heading) if line.bold < .5), len(heading)) if broken else 1
         begin = 0 if broken else next((n for n, line in enumerate(heading[:3])          # on 18 January, a line for the
                                        if line.bold >= .5 and line.text[0] in murli.QUOTES), 0)     # reader comes before it
-        heading = heading[begin:begin + (size or 1)]
+        heading, size = heading[begin:], size or 1              # it may be typed in several paragraphs, up to its closing quote
+        heading = heading[:next((n for n in range(size, min(size + 3, len(heading)) + 1) if murli.is_heading(_join(heading[:n]))), size)]
     if heading:
         made.append(_join(heading))
     else:

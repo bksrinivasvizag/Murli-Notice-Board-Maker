@@ -824,12 +824,148 @@ class Window(unittest.TestCase):
     def test_choose_sunday_point_in_parts_found(self):
         page = self.load(murli.HINDI)
         page.show_found.click()
-        row = next(n for n, item in enumerate(page.found_items) if item.text().startswith('1)'))
-        item = page.found_items[row]
-        kind = page.found.cellWidget(item.row(), 0)
-        kind.setCurrentIndex(kind.findData('sunday'))
-        self.assertTrue(item.text().startswith('❖ '))
+        row = next(row for row in page.found.rows if row.source.startswith('1)'))
+        self.assertEqual(row.sign.text(), '')
+        row.kind.setCurrentIndex(row.kind.findData('sunday'))
+        self.assertEqual(row.sign.text(), '❖')
         self.assertIn('❖', [i.text for i in page.pages[0].items if i.part == 'sunday'])
+
+    WRONG = ('26-12-26 ఓంశాంతి\n“కొత్త సంవత్సరము సమాధాన వరదానము:- సుఖీ భవ\nబాబా తోడు\n\nస్లోగన్:- సంతోషము\n'
+             '28-12-26\n“పిల్లలూ”\nప్రశ్న:- ఎప్పుడు?')
+
+    def parts(self, text):
+        """(the page, what stands in the list for one day) with a text whose first two parts are stuck together."""
+        page = self.load(murli.TELUGU)
+        page.set_text(text)
+        page.show_found.click()
+        return page, lambda day=0: [(row.kind.currentData(), row.box.toPlainText()) for row in page.found.rows if row.day == day]
+
+    @staticmethod
+    def put(box, at, end=None):
+        cursor = box.textCursor()
+        cursor.setPosition(at)
+        cursor.setPosition(at if end is None else end, cursor.MoveMode.KeepAnchor)
+        box.setTextCursor(cursor)
+
+    def test_cut_a_part_in_two(self):
+        page, parts = self.parts(self.WRONG)
+        wrong = [('main', '“కొత్త సంవత్సరము సమాధాన వరదానము:- సుఖీ భవ\nబాబా తోడు'), ('center', 'స్లోగన్:- సంతోషము')]
+        self.assertEqual([parts(), parts(1)], [wrong, [('main', '“పిల్లలూ”'), ('qa', 'ప్రశ్న:- ఎప్పుడు?')]])
+        box = page.found.rows[0].box
+        self.put(box, box.toPlainText().index('వర'))
+        QTest.keyClick(box, Qt.Key.Key_Return)
+        right = [('main', '“కొత్త సంవత్సరము సమాధాన”'), ('center', 'వరదానము:- సుఖీ భవ'), ('body', 'బాబా తోడు'), wrong[1]]
+        self.assertEqual([parts(), len(parts(1))], [right, 2])
+        self.assertIn('సమాధాన”\nవరదానము:- సుఖీ భవ\nబాబా తోడు\n\nస్లోగన్', page.editor.toPlainText())
+        self.assertEqual([block.kind for block in page.pages[0].day.blocks], ['main', 'center', 'body', 'center'])
+        self.assertIs(self.window.focusWidget(), page.found.rows[1].box)            # one can go on typing there
+        QTest.keyClick(page.found.rows[1].box, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        while parts() != wrong:                 # every step of it can be taken back
+            self.assertTrue(page.editor.document().isUndoAvailable())
+            QTest.keyClick(self.window.focusWidget(), Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        self.assertIn(self.WRONG, page.editor.toPlainText())
+
+    def test_the_list_shows_the_day_and_the_cursor(self):
+        page = self.load(murli.TELUGU)
+        page._show_day(5)
+        page.show_found.click()
+        table = page.found.table
+
+        def top(number):
+            return table.visualItemRect(table.item(page.found.heads[number], 0)).top()
+        self.assertEqual(top(5), 0)
+        page._show_day(2)
+        self.assertEqual(top(2), 0)
+        row = next(row for row in page.found.rows if row.day == 4 and len(row.source) > 300)
+        self.put(row.box, 200)
+        QTest.keyClick(row.box, Qt.Key.Key_Return)
+        box = self.window.focusWidget()
+        self.assertEqual(box.textCursor().position(), 0)
+        place = box.mapTo(table.viewport(), box.cursorRect().bottomLeft()).y()
+        self.assertTrue(0 < place <= table.viewport().height(), place)
+
+    def test_join_two_parts(self):
+        page, parts = self.parts('28-12-26\n“పిల్లలూ”\nబాబా\n\nతోడు\nస్లోగన్:- సంతోషము\n29-12-26\n“బాబా”')
+        QTest.keyClick(page.found.rows[0].box, Qt.Key.Key_Backspace)                # there is nothing above it
+        self.put(page.found.rows[2].box, 0)
+        QTest.keyClick(page.found.rows[2].box, Qt.Key.Key_Backspace)
+        self.assertEqual(parts()[1:], [('body', 'బాబా తోడు'), ('center', 'స్లోగన్:- సంతోషము')])
+        box = self.window.focusWidget()
+        self.assertEqual(box.textCursor().position(), len('బాబా'))
+        self.put(box, len(box.toPlainText()))
+        QTest.keyClick(box, Qt.Key.Key_Delete)
+        self.assertEqual(parts()[1:], [('body', 'బాబా తోడు స్లోగన్:- సంతోషము')])
+        self.put(page.found.rows[-1].box, 0)
+        QTest.keyClick(page.found.rows[-1].box, Qt.Key.Key_Backspace)               # another day is not touched
+        self.assertEqual(parts(1), [('main', '“బాబా”')])
+
+    def test_type_in_a_part(self):
+        page, parts = self.parts(self.WRONG.replace('సమాధాన ', 'సమాధాన”\n'))
+        row, other = page.found.rows[2], page.found.rows[4]
+        high = page.found.table.rowHeight(3)
+        self.put(row.box, 0)
+        row.box.insertPlainText('ఒకటి ' * 60)
+        self.assertGreater(page.found.table.rowHeight(3), high * 2)
+        self.assertIn('ఒకటి బాబా తోడు', page.editor.toPlainText())                  # at once, and the page a moment later
+        self.until(lambda: not page.later.isActive())
+        self.assertIn('ఒకటి', page.pages[0].day.blocks[2].text)
+        self.assertIs(page.found.rows[2], row)                                      # the box one types in stays
+        row.box.setPlainText('వరదానము:- భవ\nఖుష్')                                  # two lines: two parts
+        self.assertEqual(other.first, 8)
+        self.until(lambda: not page.later.isActive())
+        self.assertEqual(parts()[2:4], [('center', 'వరదానము:- భవ'), ('body', 'ఖుష్')])
+        row = page.found.rows[3]
+        row.box.clear()                         # its empty box waits for another text
+        self.until(lambda: not page.later.isActive())
+        self.assertEqual([parts()[3][1], page.found.rows[3].kind.isEnabled(), len(page.pages[0].day.blocks)], ['', False, 4])
+        page.found.rows[3].box.insertPlainText('బాబా')
+        self.until(lambda: not page.later.isActive())
+        self.assertEqual([parts()[3], page.found.rows[3].kind.isEnabled()], [('body', 'బాబా'), True])
+        page.editor.setPlainText('26-12-26\n“కొత్తది”\nశివబాబా తోడు')              # changed elsewhere: nothing is spoilt
+        page.found.rows[2].box.insertPlainText('x')
+        self.assertEqual([page.editor.toPlainText().count('x'), parts()[1][1]], [0, 'శివబాబా తోడు'])
+
+    def test_a_new_part(self):
+        page, parts = self.parts('28-12-26\nవరదానము:- సుఖీ భవ\nబాబా')
+        self.put(page.found.rows[0].box, 0)
+        QTest.keyClick(page.found.rows[0].box, Qt.Key.Key_Return)                   # above the first one
+        self.assertEqual([text for _, text in parts()], ['', 'వరదానము:- సుఖీ భవ', 'బాబా'])
+        self.window.focusWidget().insertPlainText('“పిల్లలూ”')
+        self.until(lambda: not page.later.isActive())
+        self.assertEqual(parts()[:2], [('main', '“పిల్లలూ”'), ('center', 'వరదానము:- సుఖీ భవ')])
+        row = page.found.rows[-1]
+        self.put(row.box, 4)
+        QTest.keyClick(row.box, Qt.Key.Key_Return)                                  # below the last one
+        self.assertEqual([text for _, text in parts()][-2:], ['బాబా', ''])
+        QTest.keyClick(self.window.focusWidget(), Qt.Key.Key_Return)                # one is enough
+        self.window.focusWidget().insertPlainText('స్లోగన్:- సంతోషము')
+        self.until(lambda: not page.later.isActive())
+        self.assertEqual([parts()[-1], len(parts())], [('center', 'స్లోగన్:- సంతోషము'), 4])
+
+    def test_words_become_a_part_of_their_own(self):
+        page, parts = self.parts(self.WRONG.replace('వరదానము:-', 'వరము'))
+        row = page.found.rows[0]
+        self.assertFalse(page.found._menu(row).actions()[0].isEnabled())
+        begin = row.box.toPlainText().index('వరము')
+        self.put(row.box, begin, begin + len('వరము సుఖీ'))
+        own, above, below, *_ = page.found._menu(row).actions()
+        self.assertEqual([own.isEnabled(), above.isEnabled(), below.isEnabled()], [True, False, True])
+        next(action for action in own.menu().actions() if action.text() == murli.KINDS['center']).trigger()
+        self.assertEqual(parts()[:4], [('main', '“కొత్త సంవత్సరము సమాధాన”'), ('center', 'వరము సుఖీ'), ('body', 'భవ'), ('body', 'బాబా తోడు')])
+        self.assertEqual(page.pages[0].day.blocks[1].kind, 'center')
+        page.found._menu(page.found.rows[2]).actions()[1].trigger()
+        self.assertEqual(parts()[1][1], 'వరము సుఖీ భవ')
+
+    def test_the_list_waits_for_the_mouse(self):
+        page, parts = self.parts(self.WRONG)
+        rows, box = page.found.rows, page.found.rows[1].box.viewport()
+        QTest.mousePress(box, Qt.MouseButton.LeftButton, pos=QPoint(20, 8))
+        page.editor.setPlainText('28-12-26\nవరదానము:- భవ')
+        page._read_now()
+        self.assertIs(page.found.rows, rows)
+        QTest.mouseRelease(box, Qt.MouseButton.LeftButton, pos=QPoint(20, 8))
+        self.until(lambda: page.found.rows is not rows)
+        self.assertEqual(parts(), [('center', 'వరదానము:- భవ')])
 
     def test_options_from_before_sunday_points(self):
         page = self.load(murli.TELUGU)

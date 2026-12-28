@@ -12,10 +12,10 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QObject, QPoint, QRunnable, QSignalBlocker, QStandardPaths, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
-                               QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
+                               QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
                                QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea,
-                               QSizePolicy, QSlider, QSpinBox, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
-                               QTextBrowser, QToolButton, QVBoxLayout, QWidget)
+                               QSizePolicy, QSlider, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTextBrowser,
+                                QToolButton, QVBoxLayout, QWidget)
 
 import fullmurli
 import murli
@@ -28,9 +28,10 @@ import picture
 import updates
 import whatsapp
 import wordfile
+from parts import Choice, PartsList
 
 APP_NAME = 'Murli Notice Board Maker'
-VERSION = '1.13.0'
+VERSION = '1.14.0'
 TAB_TITLES = {murli.HINDI: 'हिन्दी  Hindi', murli.TELUGU: 'తెలుగు  Telugu'}
 MOST_WEEKS = 60                                 # shown of a folder
 ENDS = {'pdf': '.pdf', 'word': '.docx', 'jpeg': '.jpg', 'whatsapp': '.docx'}
@@ -48,6 +49,9 @@ QTabBar { font-size: 11pt; }
 #careful { color: #b87500; }
 #kind { font-weight: 600; }
 #editor { font-size: 12pt; }
+#part { background: transparent; border: 1px solid transparent; border-radius: 4px; }
+#part:hover { border-color: palette(mid); }
+#part:focus { background: palette(base); border-color: #4c8fdd; }
 #banner { background: #fff4ce; border: 1px solid #f0d58a; border-radius: 6px; }
 #banner QLabel { color: #5c4400; }
 #banner QPushButton { color: #5c4400; background: #ffffff; border: 1px solid #d9bb62; border-radius: 4px; padding: 5px 14px; }
@@ -125,29 +129,6 @@ class Number(QDoubleSpinBox):
 
     def textFromValue(self, value):
         return f'{value:.2f}'.rstrip('0').rstrip('.')
-
-    def wheelEvent(self, event):
-        event.ignore()
-
-
-class Choice(QComboBox):
-    """A list to choose from: {value: what it is called}. It also ignores the mouse wheel."""
-
-    def __init__(self, items, name=''):
-        super().__init__()
-        self.setAccessibleName(name)
-        self.setToolTip(name)
-        self.fill(items)
-
-    def fill(self, items):
-        with QSignalBlocker(self):
-            self.clear()
-            for value, text in items.items():
-                self.addItem(text, value)
-
-    def show_value(self, value):
-        with QSignalBlocker(self):
-            self.setCurrentIndex(self.findData(value))
 
     def wheelEvent(self, event):
         event.ignore()
@@ -895,22 +876,17 @@ class LanguagePage(QWidget):
         self.editor.textChanged.connect(self._text_changed)
         self.editor.cursorPositionChanged.connect(self._follow_cursor)
 
-        self.found = QTableWidget(0, 2)
-        self.found.setAccessibleName('Parts found')
-        self.found.horizontalHeader().hide()
-        self.found.verticalHeader().hide()
-        self.found.setShowGrid(False)
-        self.found.setFrameShape(QFrame.Shape.NoFrame)
-        self.found.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        self.found.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.found.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.found = PartsList(self.editor)
+        self.found.changed.connect(self._read_now)
+        self.found.corrected.connect(self._correct)
+        self.found.entered.connect(lambda number: number == self.day or self._show_day(number, False))
 
         self.stack = QStackedWidget()
         for widget in (self.editor, self.found, self._options_panel()):
             self.stack.addWidget(widget)
 
         self.show_text = QPushButton('Text', checkable=True, checked=True)
-        self.show_found = QPushButton('Parts found', checkable=True, toolTip='See and correct what each paragraph is')
+        self.show_found = QPushButton('Parts found', checkable=True, toolTip='See what each paragraph was taken for, and correct it or its text')
         self.left_group = QButtonGroup(self)
         for number, button in enumerate((self.show_text, self.show_found)):
             button.setProperty('chip', 'yes')
@@ -1390,48 +1366,23 @@ class LanguagePage(QWidget):
         self.show_found.setChecked(number == 1)
         self.left_group.setExclusive(True)
         if number == 1:
-            self._fill_found()
+            self.found.empty = None
+            if self.later.isActive():
+                self._read_now()
+            else:
+                self._fill_found()
+            self.found.show_day(self.day)
 
     def _fill_found(self):
-        rows = [(day, n, block) for day in self.week.days for n, block in enumerate(day.blocks)]
-        self.found.setRowCount(0)
-        self.found_items = []
-        self.found.setRowCount(len(rows) + len(self.week.days))
-        row = 0
-        bold = self.found.font()
-        bold.setBold(True)
-        for day, number, block in rows:
-            if number == 0:
-                self.found.setSpan(row, 0, 1, 2)
-                item = QTableWidgetItem(day.short)
-                item.setFont(bold)
-                self.found.setItem(row, 0, item)
-                row += 1
-            kind = Choice(murli.KINDS, 'What this paragraph is')
-            kind.show_value(block.kind)
-            key = f'{day.key}|{number}'
-            kind.currentIndexChanged.connect(lambda _, k=key, t=block.text, c=kind: self._correct(k, t, c.currentData()))
-            self.found.setCellWidget(row, 0, kind)
-            item = QTableWidgetItem()
-            item.setToolTip(block.text[:600])
-            self.found.setItem(row, 1, item)
-            self.found_items.append(item)
-            row += 1
-        self.found.setRowCount(row)
-        self._fill_found_texts()
-        self.found.setColumnWidth(0, 170)
-        self.found.resizeRowsToContents()
+        self.found.show_week(self.week, [layout.labels_of(day, self.options) for day in self.week.days])
 
-    def _fill_found_texts(self):
-        texts = [f'{label} {block.text}'.strip()[:200] for day in self.week.days
-                 for label, block in zip(layout.labels_of(day, self.options), day.blocks)]
-        for item, text in zip(self.found_items, texts):
-            item.setText(text)
+    def _read_now(self):
+        self.later.stop()
+        self.refresh()
 
     def _correct(self, key, text, kind):
         self.kinds[key] = [text, kind]
         self._options_changed()
-        self._fill_found_texts()                # a point gets its sign at once
 
     def refresh(self, keep_bar=False):
         """Read the text again, lay out every page, and show the result."""
@@ -1446,7 +1397,7 @@ class LanguagePage(QWidget):
         self.day = max(0, min(self.day, len(self.pages) - 1))
         self._sync()
         self._fill_chips()
-        if self.stack.currentIndex() == 1 and not keep_bar:
+        if self.stack.currentIndex() == 1:
             self._fill_found()
         self._show_page()
         self._show_banner(text)
@@ -1491,6 +1442,8 @@ class LanguagePage(QWidget):
             cursor.setPosition(block.position())
             self.editor.setTextCursor(cursor)
             self.editor.verticalScrollBar().setValue(block.firstLineNumber())
+            if self.stack.currentIndex() == 1:
+                self.found.show_day(number)
 
     def _show_page(self):
         if self.pages:
