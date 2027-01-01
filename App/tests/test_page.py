@@ -85,6 +85,34 @@ class Pages(unittest.TestCase):
                     here, other = (abs(page._thickness(page.SMALL, font, heavy) * size / beside - 1) for heavy in (bold, not bold))
                     self.assertLessEqual(here, other + .05, family)
 
+    def test_a_sign_fits_the_letters_beside_it(self):
+        """Also in a font with small letters, where ❖ came out twice as high. It stands in the middle of them."""
+        for language, text in ((murli.TELUGU, '“పిల్లలూ”\nబాబా'), (murli.HINDI, '“बच्चे”\nबाबा')):
+            days = murli.read(f'27-12-26\n{text}\n{text[-4:]}', language).days
+            for font in page.fonts(language)[:12]:
+                own = options.defaults(language)
+                own['levels']['text']['font'] = font
+                letters, sizes = page._height(page.BODY[language], font), []
+                for percent in (100, 50, 200):
+                    own['sign_sizes']['sunday'] = percent
+                    [made] = page.make(days, own, {}, language)
+                    sign, words = [i for i in made.items if i.part == 'sunday'][:2]
+                    look, higher = sign.sign
+                    high, middle = page._box(sign.text, look.font)
+                    sizes.append(look.size / made.size)
+                    with self.subTest(font=font, percent=percent):
+                        self.assertEqual([sign.text, look.font, sign.look.size, words.sign], ['❖', 'Segoe UI Symbol', made.size, ()])
+                        self.assertLess(high * look.size, letters * made.size * 1.36 * percent / 100 + .5)
+                        self.assertAlmostEqual(middle * look.size + higher, letters * made.size / 2, delta=.26)
+                        self.assertLess(page._measure('❖', look) + own['gaps']['sunday'] - words.x + sign.x, .01)
+                self.assertAlmostEqual(sizes[1], sizes[0] / 2, delta=.05)
+                self.assertAlmostEqual(sizes[2], sizes[0] * 2, delta=.1)
+
+    def test_numbers_are_as_big_as_the_text(self):
+        made, _ = pages(murli.TELUGU, lambda own: own['sign_sizes'].update(point=40))
+        numbers = [i for i in made[0].items if i.part == 'point' and not i.beside]
+        self.assertEqual([(i.text, i.sign, i.pieces()[0][2]) for i in numbers], [(f'{n}.', (), made[0].size) for n in (1, 2)])
+
     def test_space_after_numbers_and_labels(self):
         for language in common.FILES:
             for part, day in (('point', 0), ('sunday', 6), ('label', 0)):

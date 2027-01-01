@@ -20,6 +20,7 @@ from docx.shared import Pt
 
 BREAK = '\u2028'                # as in page.py; not imported, so that writing a file needs no window library
 SIGN = re.compile('([\u2190-\u2bff\U0001f000-\U0001faff]+)')     # ❖ and the like, which the fonts for the text do not have
+SIGN_FONT = 'Segoe UI Symbol'
 LONGEST_RUN = 400               # a program that takes 512 characters at a time could cut a syllable
 CLOSER = [.99, .98, .97, .955, .94, .925, .91, .895, .88]     # tried one after the other
 WITHOUT_WORD = .98              # a little room, when no Word is there to check the pages
@@ -41,18 +42,18 @@ def describe(pages, options, language, title):
         rows = []
         for item in page.items:
             look = item.look
-            runs, place, short, gaps = [], 0, item.short_ends, item.gaps()
+            runs, place, short, gaps, higher = [], 0, item.short_ends, item.gaps(), item.sign[1] if item.sign else 0
             for text, *rest in item.pieces():
                 for (points, ends), places in groupby(range(place, place + len(text)), key=lambda n: (gaps[n], n in short)):
                     if ends:                            # Word does not spread the words before a tab
-                        runs.append(['\t' + BREAK, *rest[:2], False, False, False, 0])
+                        runs.append(['\t' + BREAK, *rest[:2], False, False, False, 0, 0])
                     else:
-                        runs.append([''.join(item.text[n] for n in places), *rest, points])
+                        runs.append([''.join(item.text[n] for n in places), *rest, points, higher])
                 place += len(text)
             at = item.x - page.margins['left']
             if item.beside and rows:
                 row = rows[-1]
-                row['runs'] += [['\t', look.font, look.size, False, False, False, 0], *runs]
+                row['runs'] += [['\t', look.font, look.size, False, False, False, 0, 0], *runs]
                 if item.part == 'info':
                     row['stops'].append(round(at, 2))
                 else:                                   # the text beside a label or a number
@@ -98,10 +99,9 @@ def _letters(properties, font, size, bold, italic, underline, language):
     _set(properties, 'w:lang', val=language, eastAsia='en-US', bidi=language)
 
 
-def _between(properties, points):
-    """More or less room after every letter. Rounded so that no line gets longer than in the preview."""
-    element = OxmlElement('w:spacing')
-    element.set(qn('w:val'), str(math.floor(points * 20)))
+def _before_size(properties, tag, value):
+    element = OxmlElement(tag)
+    element.set(qn('w:val'), str(value))
     size = properties.find(qn('w:sz'))          # Word wants its settings in a fixed order
     if size is None:
         properties.append(element)
@@ -110,8 +110,12 @@ def _between(properties, points):
 
 
 def _most_common(rows, default):
-    looks = [tuple(run[1:6]) for row in rows for run in row['runs'] if run[0].strip()]
-    return max(set(looks), key=looks.count) if looks else default
+    """The look of most letters. A sign before every point must not count as much as the point."""
+    letters = {}
+    for run in (run for row in rows for run in row['runs']):
+        look = tuple(run[1:6])
+        letters[look] = letters.get(look, 0) + len(run[0].strip())
+    return max(letters, key=letters.get) if any(letters.values()) else default
 
 
 def _styles(document, data, language):
@@ -161,7 +165,7 @@ def _write(paragraph, row, looks, language, tighter):
         shape.tab_stops.add_tab_stop(Pt(stop), WD_TAB_ALIGNMENT.LEFT)
     if row['stops']:                                    # the last piece ends at the margin
         shape.tab_stops.add_tab_stop(Pt(int(row['wide'] * 20) / 20), WD_TAB_ALIGNMENT.RIGHT)
-    for text, *look, points in row['runs']:
+    for text, *look, points, higher in row['runs']:
         for piece in (part for piece in _pieces(text) for part in SIGN.split(piece) if part):
             run = paragraph.add_run()
             for number, part in enumerate(piece.split(BREAK)):
@@ -170,12 +174,14 @@ def _write(paragraph, row, looks, language, tighter):
                 run.add_text(part)
             if tuple(look) != tuple(looks[style]) and text != '\t':
                 _letters(run._r.get_or_add_rPr(), *look, language)
-            if points:
-                _between(run._r.get_or_add_rPr(), points)
+            if points:                                  # after every letter; rounded so that no line gets longer than in the preview
+                _before_size(run._r.get_or_add_rPr(), 'w:spacing', math.floor(points * 20))
+            if higher:                                  # a sign stands in the middle of the letters beside it
+                _before_size(run._r.get_or_add_rPr(), 'w:position', round(higher * 2))
             if SIGN.match(piece):
                 fonts = run._r.get_or_add_rPr().get_or_add_rFonts()
                 for name in ('ascii', 'hAnsi', 'eastAsia', 'cs'):
-                    fonts.set(qn(f'w:{name}'), 'Segoe UI Symbol')
+                    fonts.set(qn(f'w:{name}'), SIGN_FONT)
 
 
 def build(data, path, tighter=None):

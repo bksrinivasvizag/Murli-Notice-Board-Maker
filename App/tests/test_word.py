@@ -50,6 +50,25 @@ class Word(unittest.TestCase):
         runs = [(run.text, run.font.name) for p in Document(path).paragraphs for run in p.runs if p.text.startswith('★')]
         self.assertEqual([text for text, font in runs if font == 'Segoe UI Symbol'], ['★', '❖', '★'])
 
+    def test_signs_are_as_big_and_as_high_as_on_the_page(self):
+        own = options.defaults(murli.TELUGU)
+        days = murli.read('03-01-27\n“పిల్లలూ”\nఒకటి\nమూడు', murli.TELUGU).days
+        for percent in (100, 60, 200):
+            own['sign_sizes']['sunday'] = percent
+            made = page.make(days, own, {}, murli.TELUGU)
+            look, higher = next(i.sign for i in made[0].items if i.sign)
+            path = common.folder(self) / 'x.docx'
+            wordfile.build(json.loads(json.dumps(wordfile.describe(made, own, murli.TELUGU, 'x'))), path)
+            file = Document(path)
+            self.assertEqual([file.styles['Murli Sunday Points'].font.name, file.styles['Murli Sunday Points'].font.size.pt], ['Mandali', made[0].size])
+            signs = [run for p in file.paragraphs for run in p.runs if run.text == '❖']
+            self.assertEqual([run.font.size.pt for run in signs], [look.size] * 2)
+            for run in signs:
+                place = run._r.rPr.find(qn('w:position'))
+                self.assertEqual(int(place.get(qn('w:val'))) if place is not None else 0, higher * 2)
+                order = [child.tag.split('}')[1] for child in run._r.rPr]
+                self.assertEqual(order, [t for t in ('rFonts', 'b', 'bCs', 'i', 'iCs', 'color', 'position', 'sz', 'szCs', 'u', 'lang') if t in order])
+
     def test_letters_that_were_pulled_up(self):
         """Only the spaces are narrower in Word too, so that it breaks the lines in the same places."""
         own = options.defaults(murli.HINDI)

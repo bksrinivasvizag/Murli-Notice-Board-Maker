@@ -31,7 +31,7 @@ import wordfile
 from parts import Choice, PartsList
 
 APP_NAME = 'Murli Notice Board Maker'
-VERSION = '1.14.0'
+VERSION = '1.15.0'
 TAB_TITLES = {murli.HINDI: 'हिन्दी  Hindi', murli.TELUGU: 'తెలుగు  Telugu'}
 MOST_WEEKS = 60                                 # shown of a folder
 ENDS = {'pdf': '.pdf', 'word': '.docx', 'jpeg': '.jpg', 'whatsapp': '.docx'}
@@ -962,11 +962,12 @@ class LanguagePage(QWidget):
             row += 1
         grid.addWidget(QLabel('Closest when automatic'), row, 0)
         grid.addWidget(self._bind(self.closest, 'spacing'), row, 1)
-        for part, title in choices.GAPS.items():
-            row += 1
-            field = self._bind(Number(choices.SMALLEST_GAP, choices.LARGEST_GAP, 1, ' pt', title, 74), 'gaps', part)
-            grid.addWidget(QLabel(title), row, 0)
-            grid.addWidget(field, row, 1)
+        for group, titles, limits in (('gaps', choices.GAPS, (choices.SMALLEST_GAP, choices.LARGEST_GAP, 1, ' pt')),
+                                      ('sign_sizes', choices.SIGN_SIZES, (choices.SMALLEST_SIGN, choices.LARGEST_SIGN, 10, ' %'))):
+            for part, title in titles.items():
+                row += 1
+                grid.addWidget(QLabel(title), row, 0)
+                grid.addWidget(self._bind(Number(*limits, title, 74), group, part), row, 1)
         buttons = QHBoxLayout()
         reset = QPushButton('Reset all options')
         reset.clicked.connect(self._reset)
@@ -1066,6 +1067,9 @@ class LanguagePage(QWidget):
         self.bar_extra = Number(0, choices.LARGEST_SPACE, 2, ' pt', 'More space above, only here on this page', 58)
         self.bar_extra.valueChanged.connect(self._add_space)
         self.bar_above = self._with_steps('Extra space above', self.bar_extra, 'Less space above', 'More space above')
+        self.bar_sign = Number(choices.SMALLEST_SIGN, choices.LARGEST_SIGN, 10, ' %', 'Size of the sign, on all pages. 100 % fits the letters beside it.', 58)
+        self.bar_sign.valueChanged.connect(lambda percent: self._change(('sign_sizes', self.bar_editor.part), percent))
+        self.bar_size = self._with_steps('Sign size', self.bar_sign, 'Smaller sign', 'Bigger sign')
         line.addWidget(self.bar_title)
         for widget in self.bar_editor.widgets:
             line.addWidget(widget)
@@ -1081,6 +1085,8 @@ class LanguagePage(QWidget):
         below.addWidget(self.bar_break)
         below.addWidget(self.bar_auto)
         below.addStretch(1)
+        for widget in self.bar_size:
+            below.addWidget(widget)
         for widget in self.bar_above:
             below.addWidget(widget)
         self.place = -1, -1                     # the clicked block and the cursor in it
@@ -1341,6 +1347,9 @@ class LanguagePage(QWidget):
         if self.bar_editor.part in choices.GAPS:
             with QSignalBlocker(self.bar_gap):
                 self.bar_gap.setValue(self.options['gaps'][self.bar_editor.part])
+        if self.bar_editor.part in choices.SIGN_SIZES:
+            with QSignalBlocker(self.bar_sign):
+                self.bar_sign.setValue(self.options['sign_sizes'][self.bar_editor.part])
         own = self.options['folders']
         self.folder.setText('Each kind of file has its own folder' if all(own.values()) else self._usual_folder())
         self.change_folder.setEnabled(not all(own.values()))
@@ -1524,6 +1533,8 @@ class LanguagePage(QWidget):
         for widget in (self.bar_space, self.bar_gap):
             widget.setVisible(part in choices.GAPS)
             widget.setToolTip(choices.GAPS.get(part, ''))
+        for widget in self.bar_size:
+            widget.setVisible(part in choices.SIGN_SIZES and self._has_signs(part))
         self.place = block, place
         self.bar_break.setVisible(block >= 0)
         self.bar_auto.setVisible(block >= 0 and bool(self._own_breaks()))
@@ -1547,11 +1558,15 @@ class LanguagePage(QWidget):
             self.bar_break.setEnabled(inside)
         self._place_bar(rect)
 
+    def _has_signs(self, part):
+        """Whether a sign stands before these points on this page. A number is always as big as the text."""
+        return any(item.part == part and item.sign for item in self.pages[self.day].items)
+
     def _words_selected(self, block, start, end, now, rect):
         self.view.set_part('')
         self.words = block, start, end
         self.bar_title.hide()
-        for widget in (*self.bar_editor.widgets, self.bar_space, self.bar_gap, self.bar_break, self.bar_auto, *self.bar_above):
+        for widget in (*self.bar_editor.widgets, self.bar_space, self.bar_gap, self.bar_break, self.bar_auto, *self.bar_size, *self.bar_above):
             widget.hide()
         for name, button in self.bar_styles.items():
             with QSignalBlocker(button):

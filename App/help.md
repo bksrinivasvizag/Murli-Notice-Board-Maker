@@ -79,6 +79,8 @@ One or two letters alone on a last line are pulled up into the line above by its
 
 **Sign before points:** click **Bold and headings…** and look under *In front*. Choose what stands before *Points* and before *Sunday points*: as typed, 1. 2. 3., a sign like ❖, or *Other sign…* for your own.
 
+**Size of the sign:** it fits the letters beside it by itself. To change it, click the sign on the page and press **−** or **+** at *Sign size*. 100 % is the size that fits. It is for all pages.
+
 ## Save multiple files with one click
 
 **The first time:**

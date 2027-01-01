@@ -925,6 +925,42 @@ class Window(unittest.TestCase):
         page.found.rows[2].box.insertPlainText('x')
         self.assertEqual([page.editor.toPlainText().count('x'), parts()[1][1]], [0, 'శివబాబా తోడు'])
 
+    def test_the_size_of_the_sign(self):
+        page = self.load(murli.TELUGU)
+        page._show_day(6)
+
+        def click(part):
+            QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=self.at(page, self.item(page, part)))
+
+        def size():
+            return next(i.sign[0].size for i in page.pages[6].items if i.sign)
+        click('sunday')
+        before, (_, less, field, more) = size(), page.bar_size
+        self.assertEqual([field.isHidden(), field.value()], [False, 100])
+        for _ in range(3):
+            less.click()
+        self.assertEqual([field.value(), page.options['sign_sizes'], page.bar.isHidden()], [70, {'point': 100, 'sunday': 70}, False])
+        self.assertAlmostEqual(size(), before * .7, delta=.5)
+        more.click()
+        panel = next(control for control, path in page.bound if path == ('sign_sizes', 'sunday'))
+        self.assertEqual(panel.value(), 80)
+        panel.setValue(150)
+        self.assertEqual(field.value(), 150)
+        self.assertGreater(size(), before)
+        click('main')
+        self.assertTrue(field.isHidden())
+        page._change_part('sunday', 'sign', '1.')               # numbers have no size of their own
+        click('sunday')
+        self.assertTrue(field.isHidden())
+        page.store.save()
+        again = json.loads(self.state.read_text('utf-8'))
+        self.assertEqual(options.Store(self.state).options[murli.TELUGU]['sign_sizes'], {'point': 100, 'sunday': 150})
+        again['telugu']['options']['sign_sizes'] = {'point': 5000}
+        again['hindi']['options'].pop('sign_sizes')             # as before 1.15
+        self.state.write_text(json.dumps(again), 'utf-8')
+        store = options.Store(self.state)
+        self.assertEqual([store.options[name]['sign_sizes'] for name in ('telugu', 'hindi')], [{'point': 200, 'sunday': 100}, {'point': 100, 'sunday': 100}])
+
     def test_a_new_part(self):
         page, parts = self.parts('28-12-26\nవరదానము:- సుఖీ భవ\nబాబా')
         self.put(page.found.rows[0].box, 0)

@@ -13,15 +13,17 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QPainter
                            QTextFormat, QTextLayout, QTextOption)
 
 from murli import HINDI, POINT, SIGNED, TELUGU
+from wordfile import SIGN, SIGN_FONT
 
 UNIT = 10
-SPARE = ('Nirmala UI', 'Segoe UI Symbol')       # for signs the chosen font does not have
+SPARE = ('Nirmala UI', SIGN_FONT)               # for signs the chosen font does not have
 ENGLISH_FONT = 'Times New Roman'                # for English words, when the chosen font has no such letters
 ENGLISH = re.compile(r"[A-Za-z](?:[\w./:@&'\-]*[A-Za-z0-9])?", re.A)
 # English words are made to look as big and as heavy as the letters around them, see _english
 SMALL = 'acemnorsuvxz'
 BODY = {TELUGU: 'లబజటణఇఅ', HINDI: 'कगचतनपबमरलवस'}       # letters without a sign above them
 AS_HIGH = {TELUGU: 1, HINDI: .85}               # the line on top of Hindi letters belongs to their height
+SIGN_HIGH = {TELUGU: 1.35, HINDI: 1.05}         # a sign before a point, against the body of the letters beside it
 NEARLY = .08                                    # a font with English letters of its own that fit as well as this is left alone
 BREAK = '\u2028'                                # a line break inside a paragraph
 THICKER = .028                                  # the outline that makes a font bold when it has no bold of its own
@@ -39,6 +41,7 @@ SMALLEST, LARGEST = 6, 72                       # points
 # Letters that reach high and low, to see how close the lines of a font can be.
 TALL = {TELUGU: 'క్ష్మీ స్తృ జ్ఞానౌ ర్థ్యై ప్రాప్తి హ్మీ', HINDI: 'र्कीँ द्धू कृष्णैं ह्मु ट्ठी प्रौ'}
 CLOSEST = {TELUGU: 0.81, HINDI: 0.92}
+NUMBER = re.compile(r'\d')                      # before a point: no sign
 SCRIPTS = {TELUGU: (QFontDatabase.WritingSystem.Telugu, (b'telu', b'tel2'), 0x0C15),
            HINDI: (QFontDatabase.WritingSystem.Devanagari, (b'deva', b'dev2'), 0x0915)}
 FLAGS = (QTextLayout.GlyphRunRetrievalFlag.RetrieveGlyphIndexes
@@ -73,6 +76,7 @@ class Item:
     gap: bool = False           # a new topic, so there is room above it
     extra: float = 0            # more room above it, wanted only here
     beside: bool = False        # stands on the same line as the item before it
+    sign: tuple = ()            # (its look, points higher) for a sign before a point
     tight: tuple = ()           # (start, end, points) where the spaces are narrower
     top: float = 0
     step: float = 0             # from one line to the next
@@ -94,12 +98,13 @@ class Item:
 
     def pieces(self):
         """The text cut where its letters change: (text, font, size, bold, italic, underline)."""
-        own = {name: [getattr(self.look, name)] * len(self.text) for name in STYLES}
+        look = self.sign[0] if self.sign else self.look
+        own = {name: [getattr(look, name)] * len(self.text) for name in STYLES}
         for start, end, what, value in self.spans:
             if what in own:
                 own[what][start:end] = [value] * (end - start)
         other = [False] * len(self.text)
-        words, english_font, english_size, heavy = english(self.text, self.look)
+        words, english_font, english_size, heavy = english(self.text, look)
         for start, end in words:
             other[start:end] = [True] * (end - start)
             if heavy:
@@ -108,7 +113,7 @@ class Item:
         found, start = [], 0
         for place in range(1, len(self.text) + 1):
             if place == len(self.text) or letters[place] != letters[start]:
-                font, size = (english_font, english_size) if other[start] else (self.look.font, self.look.size)
+                font, size = (english_font, english_size) if other[start] else (look.font, look.size)
                 found.append((self.text[start:place], font, size, *letters[start][1:]))
                 start = place
         return found
@@ -230,11 +235,39 @@ def _english(family, language):
     return font, scale, bold < normal
 
 
+def _language(text, family):
+    if re.search('[\u0900-\u097f]', text):
+        return HINDI
+    return TELUGU if re.search('[\u0c00-\u0c7f]', text) or family in fonts(TELUGU) else HINDI
+
+
+@lru_cache(None)
+def _box(sign, family):
+    """(height, middle) of a sign for a size of 1. The middle is counted from the line it stands on."""
+    layout = QTextLayout(sign, _font(family, 500, False))
+    layout.beginLayout()
+    line = layout.createLine()
+    layout.endLayout()
+    box = _outline(sign, family).boundingRect()
+    return (box.height() / 500, (line.ascent() - box.center().y()) / 500) if not box.isEmpty() else (.7, .35)
+
+
+def sign_of(sign, look, language, percent):
+    """(its look, points higher) for a sign before a point, so that it fits the letters beside it and stands in their middle.
+
+    Signs come from another font, and many Telugu letters are small for their size: ❖ is twice as high as they are.
+    Word knows only half points, so the page has them too.
+    """
+    font, letters = SIGN_FONT if SIGN.fullmatch(sign) else look.font, _height(BODY[language], look.font)
+    high, middle = _box(sign, font)
+    size = max(2.0, round(look.size * min(1, letters * SIGN_HIGH[language] / high) * percent / 50) / 2)
+    return Look(font, size), round((letters / 2 * look.size - middle * size) * 2) / 2
+
+
 def english(text, look):
     """Where the English words are that need letters of their own, and those letters: ([(start, end)…], font, size, heavy)."""
     words = [found.span() for found in ENGLISH.finditer(text)]
-    other = words and _english(look.font, HINDI if re.search('[\u0900-\u097f]', text) else TELUGU
-                               if re.search('[\u0c00-\u0c7f]', text) or look.font in fonts(TELUGU) else HINDI)
+    other = words and _english(look.font, _language(text, look.font))
     if not other:
         return [], look.font, look.size, False
     font, scale, heavy = other
@@ -494,9 +527,18 @@ def compose(day, options, marks, size, breaks, spaces):
     spans = [_spans(day, i, marks) for i in range(len(day.blocks))]
     labels = labels_of(day, options)
 
+    def sign(kind, label):
+        """How a sign stands before this kind of point. Nothing for a number, which is as big as the text."""
+        if kind not in SIGNED or NUMBER.match(label):
+            return ()
+        look = _number_look(options, kind, size)
+        text = ' '.join(block.text for block in day.blocks if block.kind == kind)
+        return sign_of(label, look, _language(text, look.font), options['sign_sizes'][kind])
+
     def room(kind, look):
         """The widest label and the space after it, so that all texts begin at one place."""
-        widths = [_measure(label, look) for b, label in zip(day.blocks, labels) if b.kind == kind and label]
+        widths = [_measure(label, (sign(kind, label) or (look,))[0])
+                  for b, label in zip(day.blocks, labels) if b.kind == kind and label]
         return min(wide * .6, max(widths, default=0) + options['gaps']['label' if kind == 'qa' else kind])
 
     label_room = room('qa', look_of(options, 'label', size))
@@ -511,7 +553,8 @@ def compose(day, options, marks, size, breaks, spaces):
             add(kind, label, 0, point_rooms[kind], gap=before == 'main', extra=extra)
             item = items[-1]
             item.look = _number_look(options, kind, size)
-            item.text, item.layout = shape(item.text, item.look, item.width)
+            item.sign = sign(kind, label)
+            item.text, item.layout = shape(item.text, (item.sign or (item.look,))[0], item.width)
             add(kind, block.text, point_rooms[kind], None, i, spans[i], beside=True)
         else:
             part = 'body' if kind == 'qa' or kind in SIGNED else kind
@@ -691,7 +734,8 @@ def draw(painter, page, language, words=None):
         for number in range(item.lines):
             line = item.layout.lineAt(number)
             start, length = line.textStart(), line.textLength()
-            at = QPointF(item.x * UNIT, baseline(item, language, number) * UNIT - line.ascent())
+            higher = item.sign[1] if item.sign else 0
+            at = QPointF(item.x * UNIT, (baseline(item, language, number) - higher) * UNIT - line.ascent())
             if words is None:
                 _draw_on_screen(painter, item, line, at)
             else:

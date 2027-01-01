@@ -20,6 +20,8 @@ PARTS = {'title': 'Page title', 'info': 'Date line', 'main': 'Main heading', 'la
          'section': 'Dharna, song', 'point': 'Points', 'sunday': 'Sunday points', 'center': 'Vardan, Slogan', 'under': 'Avyakt headings',
          'body': 'Paragraphs', 'footer': 'Website line'}
 GAPS = {'point': 'Space after numbers', 'sunday': 'Space after Sunday signs', 'label': 'Space after question labels'}
+SIGN_SIZES = {'point': 'Size of the sign before points', 'sunday': 'Size of Sunday signs'}     # percent
+SMALLEST_SIGN, LARGEST_SIGN = 30, 200
 CLOSEST_LINES, WIDEST_LINES, LARGEST_SPACE = 60, 300, 200      # percent, percent, points
 SMALLEST_GAP, LARGEST_GAP = 3, 150             # with less, Word would jump to its next tab stop
 # What stands before each point: as it was typed, numbers from 1 on, or this sign.
@@ -46,6 +48,7 @@ def defaults(language, have=()):
         'fill': True, 'same': True, 'size': 17 if telugu else 25, 'spacing': 100,
         'auto_lines': True, 'lines': 110, 'auto_topics': True, 'topics': 8,         # percent of the closest lines; points
         'gaps': {'point': 13 if telugu else 17, 'sunday': 13 if telugu else 17, 'label': 13},       # points between a number or label and its text
+        'sign_sizes': dict.fromkeys(SIGN_SIZES, 100),               # 100 fits the letters beside it
         'levels': {'h1': {'font': heading, 'plus': 1}, 'h2': {'font': heading, 'plus': 1},
                    'h3': {'font': heading, 'plus': 1}, 'text': {'font': text, 'plus': 0}},
         'parts': {
@@ -153,6 +156,8 @@ def check(options, language):
         options['page'] = 'Legal'
     for name, gap in options['gaps'].items():
         options['gaps'][name] = min(LARGEST_GAP, max(SMALLEST_GAP, gap))
+    for name, percent in options['sign_sizes'].items():
+        options['sign_sizes'][name] = min(LARGEST_SIGN, max(SMALLEST_SIGN, percent))
     options['lines'] = min(WIDEST_LINES, max(CLOSEST_LINES, options['lines']))
     options['topics'] = min(LARGEST_SPACE, max(0, options['topics']))
     for side, pixels in options['image'].items():
